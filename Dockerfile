@@ -11,6 +11,15 @@ COPY benches ./benches
 # build memory and is killed on a 3.8 GiB VM. On a bigger host: `--build-arg CARGO_PROFILE_RELEASE_LTO=true`.
 ARG CARGO_PROFILE_RELEASE_LTO=thin
 ENV CARGO_PROFILE_RELEASE_LTO=$CARGO_PROFILE_RELEASE_LTO
+# Build memory: parallel rustc plus LTO is OOM-killed (signal 9) on a 2 GiB VM, so images build one crate at a time.
+# On a bigger host: `--build-arg CARGO_BUILD_JOBS=2` (or more).
+ARG CARGO_BUILD_JOBS=1
+ENV CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS
+# serenity alone still peaks over 2 GiB with codegen-units=1 and opt 3; more units and opt 2 lower the peak.
+ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+ENV CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS
+ARG CARGO_PROFILE_RELEASE_OPT_LEVEL=2
+ENV CARGO_PROFILE_RELEASE_OPT_LEVEL=$CARGO_PROFILE_RELEASE_OPT_LEVEL
 RUN cargo build --release --locked --bin lightningccp
 # /app/data holds the SQLite database; compose mounts a named volume here.
 RUN mkdir -p /app/data
