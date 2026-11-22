@@ -15,7 +15,7 @@ use crate::cf::models::Problem;
 use crate::errors::BotError;
 use crate::logic::base::{
     BINGO_MAX_SIZE, BINGO_MIN_SIZE, MASHUP_MAX_INTERVAL, MASHUP_MAX_PLAYERS, MASHUP_MAX_PROBLEMS, MASHUP_MAX_TEAM_SIZE,
-    MASHUP_MAX_TEAMS, MASHUP_READS_PER_SECOND, first_solve, normalize_tags, parse_tags, solved_keys,
+    MASHUP_MAX_TEAMS, MASHUP_READS_PER_SECOND, effective_exclude_tags, first_solve, normalize_tags, parse_tags, solved_keys,
 };
 use crate::logic::mashup::{pick_mashup, pick_replacement, team_solves};
 use crate::matches::{CfApi, Clock, ProblemSource, system_clock};
@@ -310,7 +310,8 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
                 rated: c.rated,
                 team_size: c.team_size,
                 tags: normalize_tags(tags.as_deref()),
-                exclude_tags: normalize_tags(exclude_tags.as_deref()),
+                // a virtual contest keeps the contest's own problems: no default exclusion
+                exclude_tags: if c.contest_id.is_some() { String::new() } else { effective_exclude_tags(exclude_tags.as_deref()) },
                 contest_id: c.contest_id,
                 mode: c.mode,
                 size: c.size,

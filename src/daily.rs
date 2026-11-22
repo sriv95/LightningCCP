@@ -10,7 +10,7 @@ use rand::SeedableRng;
 use crate::cf::models::Problem;
 use crate::errors::BotError;
 use crate::logic::base::{
-    DAILY_MULTIPLIER, ProblemFilter, daily_streak, earliest_solve, filter_problems, floor_rating, solo_delta, solved_keys,
+    DAILY_MULTIPLIER, DEFAULT_EXCLUDE_TAGS, ProblemFilter, parse_tags, daily_streak, earliest_solve, filter_problems, floor_rating, solo_delta, solved_keys,
     utc_day,
 };
 use crate::store::base::Store;
@@ -95,7 +95,7 @@ impl<C: CfApi, P: ProblemSource> DailyService<C, P> {
         };
         let pool = filter_problems(
             &self.problems.require()?,
-            &ProblemFilter { min_rating: Some(rating), max_rating: Some(rating), solved: solved_keys(&subs), ..Default::default() },
+            &ProblemFilter { min_rating: Some(rating), max_rating: Some(rating), solved: solved_keys(&subs), exclude_tags: parse_tags(Some(DEFAULT_EXCLUDE_TAGS)), ..Default::default() },
         );
         let key = match pool.choose(&mut *self.rng.lock().unwrap()) {
             Some(p) => p.key(),

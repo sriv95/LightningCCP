@@ -729,6 +729,7 @@ async fn match_problem_follows_the_tag_filters() {
     let not_dp = e.svc.create(CreateMatch { exclude_tags: Some("dp".into()), ..cm(2, "solo", 1) }).await.unwrap();
     assert_eq!(not_dp.r#match.problem_key.as_deref(), Some("2A"));
     assert_eq!(not_dp.r#match.exclude_tags, "dp");
+    assert_eq!(only_dp.r#match.exclude_tags, "*special"); // the default, stored
     let msg = err(e.svc.create(CreateMatch { tags: Some("graphs".into()), ..cm(3, "solo", 1) }).await);
     assert!(msg.to_string().contains("with those tags"));
     assert!(e.store.active_match_for(GUILD, 3).await.unwrap().is_none()); // the failed solo lobby is cancelled
@@ -741,6 +742,11 @@ async fn rematch_keeps_the_tag_filters() {
     let done = finished_duel(&e, None, Some("dp"), Some("math")).await;
     let new = e.svc.rematch(done.r#match.id, 1, 5).await.unwrap();
     assert_eq!((new.r#match.tags.as_str(), new.r#match.exclude_tags.as_str()), ("dp", "math"));
+    let e = env().await;
+    e.problems.set(vec![problem(1700, "A", "Foo", 800, &["dp"])]);
+    let default = finished_duel(&e, None, Some("dp"), None).await;
+    assert_eq!(default.r#match.exclude_tags, "*special");
+    assert_eq!(e.svc.rematch(default.r#match.id, 1, 5).await.unwrap().r#match.exclude_tags, "*special");
 }
 
 #[tokio::test]

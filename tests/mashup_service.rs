@@ -292,8 +292,8 @@ async fn start_excludes_problems_anyone_in_the_lobby_solved() {
         BotError::Plain(m) => m,
         other => panic!("{other:?}"),
     };
-    // Python's f-string leaves two spaces when there are no tags
-    assert_eq!(msg, "Not enough problems rated 800-1200  that nobody here has solved, for 3 problems.");
+    // the default `*special` exclusion counts as a tag filter in the message
+    assert_eq!(msg, "Not enough problems rated 800-1200  with those tags that nobody here has solved, for 3 problems.");
     assert_eq!(e.store.get_mashup(low).await.unwrap().unwrap().status, "lobby"); // stays open to retry
 }
 
@@ -494,6 +494,11 @@ async fn tags_filter_the_problems() {
     e.svc.leave(v.mashup.id, 1).await.unwrap();
     let plain = e.lobby(CreateMashup { exclude_tags: Some("dp".into()), ..cm(1) }).await;
     assert_eq!(e.svc.start(plain.mashup.id, 1).await.unwrap().mashup.status, "active");
+    // no exclude_tags: the default, kept by a rematch; bingo too
+    let d = e.lobby(cm(3)).await;
+    assert_eq!(d.mashup.exclude_tags, "*special");
+    let b = e.lobby(CreateMashup { mode: "classic".into(), size: 3, ..cm(4) }).await;
+    assert_eq!(b.mashup.exclude_tags, "*special");
 }
 
 #[tokio::test]
@@ -528,6 +533,7 @@ async fn virtual_contest_replays_a_contests_rated_problems() {
     let v = e.lobby(CreateMashup { contest_id: Some(500), tags: Some("dp".into()), count: 9, min_rating: 2000, ..cm(1) }).await;
     let m = &v.mashup;
     assert_eq!((m.contest_id, m.count, m.min_rating, m.max_rating, m.tags.as_str()), (Some(500), 2, 900, 1400, ""));
+    assert_eq!(m.exclude_tags, ""); // no default on a virtual contest
     let started = e.svc.start(m.id, 1).await.unwrap();
     assert_eq!(started.problems, [("500A".to_string(), 900), ("500B".to_string(), 1400)]);
     let none = berr(e.svc.create(CreateMashup { contest_id: Some(12345), ..cm(2) }).await);

@@ -285,3 +285,16 @@ async fn stalk_pages_every_15_problems() {
     assert_eq!(footers, ["Page 1/2 - 16 problems", "Page 2/2 - 16 problems"]);
     assert_eq!(pages[0].description.as_deref().unwrap().lines().count(), 15);
 }
+
+#[tokio::test]
+async fn gimme_excludes_special_unless_exclude_tags_given() {
+    let cf = Fake { users: vec![], ..Default::default() };
+    *cf.problems.lock().unwrap() = vec![problem(1, "Special", 800, &["*special"]), problem(2, "Normal", 800, &["dp"])];
+    let e = env(cf).await;
+    for seed in 0..12 {
+        assert_eq!(gimme(&e, seed, 7, GimmeArgs::default()).await.unwrap().title.as_deref(), Some("2A. Normal"));
+    }
+    // their own exclude_tags replace the default
+    let own = GimmeArgs { exclude_tags: Some("dp".into()), ..Default::default() };
+    assert_eq!(gimme(&e, 1, 7, own).await.unwrap().title.as_deref(), Some("1A. Special"));
+}

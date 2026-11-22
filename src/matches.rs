@@ -15,7 +15,7 @@ use crate::cf::models::{Problem, Submission, User};
 use crate::errors::BotError;
 use crate::logic::base::{
     CUSTOM_SCALE, LOBBY_TTL_SECONDS, MATCH_TTL_SECONDS, ProblemFilter, earliest_solve, filter_problems, match_deltas,
-    match_rating, normalize_tags, parse_tags, rank_groups, solo_delta, solved_keys, utc_day,
+    effective_exclude_tags, match_rating, normalize_tags, parse_tags, rank_groups, solo_delta, solved_keys, utc_day,
 };
 use crate::store::base::Store;
 use crate::store::matches::{MatchPlayer, MatchRow, NewMatch};
@@ -201,7 +201,7 @@ impl<C: CfApi, P: ProblemSource> MatchService<C, P> {
                 rating_arg: c.rating_arg,
                 now: self.now(),
                 tags: normalize_tags(c.tags.as_deref()),
-                exclude_tags: normalize_tags(c.exclude_tags.as_deref()),
+                exclude_tags: effective_exclude_tags(c.exclude_tags.as_deref()),
             })
             .await?;
         if mode != "solo" {

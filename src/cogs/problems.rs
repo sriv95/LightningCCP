@@ -17,7 +17,7 @@ use crate::daily::DailyService;
 use crate::matches::{CfApi, ProblemSource};
 use crate::errors::BotError;
 use crate::logic::base::{
-    ProblemFilter, contest_suggestions, filter_problems, parse_tags, round_rating, solved_keys, tag_suggestions, unsolved_keys,
+    ProblemFilter, contest_suggestions, effective_exclude_tags, filter_problems, parse_tags, round_rating, solved_keys, tag_suggestions, unsolved_keys,
 };
 use crate::services::Services;
 use crate::store::base::Store;
@@ -89,7 +89,7 @@ pub async fn gimme<C: CfApi, P: ProblemSource>(
             min_rating,
             max_rating,
             tags: parse_tags(tags.as_deref()),
-            exclude_tags: parse_tags(exclude_tags.as_deref()),
+            exclude_tags: parse_tags(Some(&effective_exclude_tags(exclude_tags.as_deref()))),
             solved,
             contest_id,
         },

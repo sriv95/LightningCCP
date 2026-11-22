@@ -285,3 +285,13 @@ async fn pick_is_valid_and_follows_the_seed() {
     }
     assert!(seen.len() > 1, "different seeds should not all pick the same problem");
 }
+
+#[tokio::test]
+async fn daily_never_picks_a_special_problem() {
+    let mut special = problem(1900, "Special", 800);
+    special.tags = vec!["*special".into()];
+    for seed in 0..12 {
+        let e = env_with(vec![special.clone(), problem(1901, "Normal", 800)], seed).await;
+        assert_eq!(e.svc.claim(GUILD, 5, 1, None).await.unwrap().row.problem_key.as_deref(), Some("1901A"));
+    }
+}

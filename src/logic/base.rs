@@ -58,6 +58,15 @@ pub fn normalize_tags(raw: Option<&str>) -> String {
     tags.join(",")
 }
 
+/// Codeforces tag excluded unless the user gives their own `exclude_tags`.
+pub const DEFAULT_EXCLUDE_TAGS: &str = "*special";
+
+/// Stored/filter form of `exclude_tags`: the user's tags exactly, or the default when none are given.
+pub fn effective_exclude_tags(raw: Option<&str>) -> String {
+    let t = normalize_tags(raw);
+    if t.is_empty() { DEFAULT_EXCLUDE_TAGS.to_string() } else { t }
+}
+
 pub fn tag_suggestions(current: &str, all_tags: &[String], limit: usize) -> Vec<String> {
     let (head, sep, last) = match current.rsplit_once(',') {
         Some((h, l)) => (h, true, l),

@@ -568,3 +568,10 @@ fn parse_digits_matches_python() {
         assert_eq!(parse_digits(bad), None, "{bad:?}");
     }
 }
+
+#[test]
+fn effective_exclude_tags_defaults_only_when_empty() {
+    assert_eq!(effective_exclude_tags(None), "*special");
+    assert_eq!(effective_exclude_tags(Some(" , ")), DEFAULT_EXCLUDE_TAGS);
+    assert_eq!(effective_exclude_tags(Some("Math, dp")), "dp,math"); // theirs exactly, no auto-add
+}
