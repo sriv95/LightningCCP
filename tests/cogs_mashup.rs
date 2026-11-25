@@ -518,7 +518,7 @@ async fn embed_lobby_active_cancelled() {
     let view = e.lobby(CreateMashup { penalty_minutes: 20, ..cm(1) }).await;
     let lobby = serde_json::to_value(CreateEmbed::from(mashup_embed(&view, &by_key).unwrap())).unwrap();
     let fields = lobby["fields"].to_string();
-    assert!(fields.contains("3 · rated 800-1200") && fields.contains("wrong try +20 min"));
+    assert!(fields.contains("800-1200") && fields.contains("wrong try +20 min"));
     assert!(title(&lobby).starts_with("🧩 Mashup lobby · 1/") && fields.contains("<@1>"));
     e.svc.start(view.mashup.id, 1).await.unwrap();
     e.sub("h1", "1A", 1160);

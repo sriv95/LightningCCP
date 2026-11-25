@@ -560,7 +560,8 @@ fn contest_lobby(view: &MashupView, players: &str) -> Result<EmbedData> {
     let tags = filters_of(m).join(" · ");
     let mut e = EmbedData::new(format!("🧩 {} lobby · {players} ({})", if team { "Team mashup" } else { "Mashup" }, rated_label(m)), Some(BLURPLE))
         .description(format!("Host <@{}> · expires <t:{expires}:R>", m.host_id))
-        .field("Problems", format!("{} · rated {}-{}", m.count, m.min_rating, m.max_rating), true)
+        .field("Problems", m.count.to_string(), true)
+        .field("Rating", format!("{}-{}", m.min_rating, m.max_rating), true)
         .field("Length", format!("{} · {}", hours_of(m), penalty_of(m)), true)
         .field("Tags", if tags.is_empty() { "any".into() } else { tags }, true);
     let mention = |p: &MashupPlayer| format!("<@{}>", p.user_id);

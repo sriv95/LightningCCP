@@ -245,7 +245,7 @@ fn contest_embed_lobby_active_cancelled() {
     let (view, by_key) = scenario("c_lobby_solo");
     let e = mashup_embed(&view, &by_key).unwrap();
     assert!(e.title.as_deref().unwrap().starts_with("🧩 Mashup lobby · "));
-    assert!(fields_of(&e)[0].1.contains("rated 800-1200") && fields_of(&e)[1].1.contains("wrong try +20 min") && fields_of(&e)[3].1.contains("<@1000>"));
+    assert!(fields_of(&e)[1].1 == "800-1200" && fields_of(&e)[2].1.contains("wrong try +20 min") && fields_of(&e)[4].1.contains("<@1000>"));
     let (view, by_key) = scenario("c_active");
     let text = mashup_embed(&view, &by_key).unwrap().description.unwrap();
     assert!(text.contains("**A** [1A · Name") && text.contains("**C** [3A · Name") && text.contains("· 1200"));
@@ -263,7 +263,7 @@ fn team_contest_embeds() {
     assert!(desc(&e).contains("1 T1   2 "));
     let (view, by_key) = scenario("c_lobby_team");
     let f = mashup_embed(&view, &by_key).unwrap().fields;
-    assert_eq!([&f[3].name[..], &f[3].value[..], &f[4].name[..], &f[5].name[..]], ["Team 1", "<@1000> <@3> · 1 open", "Team 3", "Team 4"]);
+    assert_eq!([&f[4].name[..], &f[4].value[..], &f[5].name[..], &f[6].name[..]], ["Team 1", "<@1000> <@3> · 1 open", "Team 3", "Team 4"]);
 }
 
 #[test]
@@ -458,17 +458,17 @@ fn team_and_solo_lobby() {
     let e = lobby_of(true);
     assert_eq!(e.title.as_deref(), Some("🧩 Team mashup lobby · 5/10 players (Rated)"));
     assert_eq!(desc(&e), "Host <@1> · expires <t:7200:R>");
-    assert_eq!(fields_of(&e), [("Problems", "4 · rated 800-1400"), ("Length", "2h · wrong try +10 min"), ("Tags", "dp, math · without geometry"), ("Team 1", "<@1> <@2>"), ("Team 2", "<@3> <@4>"), ("Team 3", "<@5> · 1 open")]);
+    assert_eq!(fields_of(&e), [("Problems", "4"), ("Rating", "800-1400"), ("Length", "2h · wrong try +10 min"), ("Tags", "dp, math · without geometry"), ("Team 1", "<@1> <@2>"), ("Team 2", "<@3> <@4>"), ("Team 3", "<@5> · 1 open")]);
     assert!(e.fields.iter().all(|f| f.inline));
     assert_eq!(e.footer.as_deref(), Some("Join asks for a team number (1-3) · no joining after Start"));
     let mut view = sample(true, false).0;
     view.mashup.status = "lobby".into();
     view.players.truncate(3);
     let e = mashup_embed(&view, &sample(true, false).1).unwrap();
-    assert_eq!(fields_of(&e)[4], ("Team 2", "<@3> · 1 open"));
+    assert_eq!(fields_of(&e)[5], ("Team 2", "<@3> · 1 open"));
     let e = lobby_of(false);
     assert_eq!(e.title.as_deref(), Some("🧩 Mashup lobby · 5/10 players (Rated)"));
-    assert_eq!(fields_of(&e)[3..], [("Players", "<@1> <@2> <@3> <@4> <@5>")]);
+    assert_eq!(fields_of(&e)[4..], [("Players", "<@1> <@2> <@3> <@4> <@5>")]);
     assert_eq!(e.footer.as_deref(), Some("No joining after Start"));
 }
 
@@ -501,7 +501,7 @@ fn escaped_tags_keep_the_grid_fences_and_unrated_has_no_rtg() {
     view.mashup.status = "lobby".into();
     let lobby = mashup_embed(&view, &by_key).unwrap();
     assert_eq!(lobby.title.as_deref(), Some("🧩 Mashup lobby · 5/10 players (Unrated)"));
-    assert_eq!(fields_of(&lobby)[2], ("Tags", "dp, two\\_pointers · without \\*special"));
+    assert_eq!(fields_of(&lobby)[3], ("Tags", "dp, two\\_pointers · without \\*special"));
 }
 
 /// Writes the rendered samples for review: `SAMPLES_OUT=<file> cargo test --test embeds_b write_samples`.
