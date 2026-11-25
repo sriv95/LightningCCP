@@ -534,4 +534,8 @@ fn single_rating_prints_one_number() {
     view.mashup.status = "lobby".into();
     let e = mashup_embed(&view, &by_key).unwrap();
     assert!(fields_of(&e).contains(&("Rating", "800")));
+    let (mut view, by_key) = scenario("b_lobby_classic_line");
+    view.mashup.min_rating = 800;
+    view.mashup.max_rating = 800;
+    assert!(desc(&mashup_embed(&view, &by_key).unwrap()).contains("problems rated 800, "));
 }

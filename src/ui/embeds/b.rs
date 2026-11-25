@@ -142,15 +142,14 @@ fn setup(view: &MashupView) -> String {
         if m.mode == "replace" {
             h += &format!(", a claimed square gets a problem {BINGO_REPLACE_STEP} higher to take it over");
         }
-        h + &format!(", problems rated {}-{}, {} long", m.min_rating, m.max_rating, format_hm(m.duration_seconds))
+        h + &format!(", problems rated {}, {} long", rating_range(m), format_hm(m.duration_seconds))
     } else {
         let penalty =
             if m.penalty_minutes != 0 { format!("{} min per wrong attempt", m.penalty_minutes) } else { "no penalty".into() };
         format!(
-            "{} problems rated {}-{}, {} long, {penalty}",
+            "{} problems rated {}, {} long, {penalty}",
             m.count,
-            m.min_rating,
-            m.max_rating,
+            rating_range(m),
             format_hm(m.duration_seconds)
         )
     };
