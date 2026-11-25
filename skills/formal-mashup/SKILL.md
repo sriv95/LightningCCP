@@ -1,6 +1,6 @@
 ---
 name: formal-mashup
-description: Model-checks mashup contest solve recording against finish and give-up (TLA+/TLC). Use when changing check, refresh, record_mashup_solves, give_up, mark_mashup_gave_up, finish_mashup or the tick ending in src/mashup or src/store/mashup.rs.
+description: Model-checks mashup contest solve recording against finish and give-up (Quint, Apalache). Use when changing check, refresh, record_mashup_solves, give_up, mark_mashup_gave_up, finish_mashup or the tick ending in src/mashup or src/store/mashup.rs.
 ---
 
 # formal-mashup: solves vs finish and give-up
@@ -9,20 +9,21 @@ description: Model-checks mashup contest solve recording against finish and give
 **Promise 2.** A player who gave up gets no further solves.
 **Harm.** A solve written after finish or give-up changes the final board and standings, while rating changes are already stored and never recomputed.
 
-## Run (about 5 s, 3 s of it JVM start)
+## Run (about 5 s per failing variant, about 40 s for `fixed`)
 
-`skills/formal-mashup/run.sh [variant]` (macOS arm64). First run downloads a pinned JRE and `tla2tools.jar` into `~/.cache/lccp-tla` and checks sha256. Exit 0 = no violation, 12 = invariant violated.
+`skills/formal-mashup/run.sh [variant] [--fast]` (macOS arm64, needs node and npm). First run installs, user-local and without sudo, into `~/.cache/lccp-quint`: Quint 0.34.0 from npm, a pinned Temurin JRE 21 (sha256 checked), and Apalache, which `quint verify` downloads into `~/.cache/lccp-quint/home` (about 390 MB in all). `--fast` uses `quint run` (random simulation, no JVM, about 1 s): a failure is real, a pass proves nothing. Without it, `quint verify` (Apalache) checks every behaviour up to 12 steps. Exit 0 = no violation, 1 = invariant violated, 2 = usage or install error. A failing run ends with `trace actions: ...`.
 
-| variant | guards in model | expected | states |
+| variant | guards in model | expected | trace actions |
 |---|---|---|---|
-| `real` | none (the code at the sync commit) | FAILS `GaveUpNoMoreSolves` | 507 generated |
-| `real-finish` | none, only promise 1 checked | FAILS `FinishedBoardFrozen` | 724 generated |
-| `fixed` | status guard, active guard, ratings computed inside the finish transaction | passes | 6605 generated, 2742 distinct |
-| `break-no-active-guard` | `fixed` minus the active guard | FAILS `GaveUpNoMoreSolves` | 279 generated |
-| `break-no-rate-in-tx` | `fixed` minus ratings-in-finish | FAILS `FinishedBoardFrozen` | 816 generated |
+| `real` | none (the code at the sync commit) | FAILS `GaveUpNoMoreSolves` | CheckStatus, CheckPlayer, CheckCf, GiveUp, CheckWrite |
+| `real-finish` | none, only promise 1 checked | FAILS `FinishedBoardFrozen` | CheckStatus, CheckPlayer, CheckCf, TickView, TickFinish, CheckWrite |
+| `fixed` | status guard, active guard, ratings computed inside the finish transaction | passes | none |
+| `break-no-active-guard` | `fixed` minus the active guard | FAILS `GaveUpNoMoreSolves` | CheckStatus, CheckPlayer, GiveUp, CheckCf, CheckWrite |
+| `break-no-rate-in-tx` | `fixed` minus ratings-in-finish | FAILS `FinishedBoardFrozen` | CheckStatus, TickView, CheckPlayer, CheckCf, CheckWrite, TickFinish |
 
-`real` and `real-finish` failing is the current finding (below), not a modeling error. After the code is fixed, set the three switches in `real.cfg` and `real-finish.cfg` to match the new code and expect pass.
-Tool pins: TLC from tla2tools v1.7.4 (sha256 936a2620...e050e88), Temurin JRE 21.0.13.1+2 (sha256 848feb19...f62c260). v1.7.4 was the latest stable release on 2026-11-26.
+Apalache returns one shortest counterexample, so another equally valid order can appear (a different player, or a swapped step that does not matter). The failing invariant must stay the same.
+`real` and `real-finish` failing is the current finding (below), not a modeling error. After the code is fixed, set the three switches of the `real` instance in `mashup_solves.qnt` to match the new code and expect pass.
+Variants are instance modules at the bottom of `mashup_solves.qnt` (`real`, `fixed`, `break_no_active_guard`, `break_no_rate_in_tx`), each setting the three switches; `run.sh` picks one with `--main` and the invariants to check. Pins: Quint 0.34.0 was the latest stable npm release on 2026-11-26; Apalache is the version Quint 0.34.0 defaults to (0.62.4); JRE 21.0.13.1+2 (sha256 848feb19...f62c260).
 
 ## Finding (real code breaks both promises)
 
@@ -32,12 +33,15 @@ Product code was not changed.
 
 ## Coverage record
 
-Sync commit: `9b4d832` (move forward only after confirming `MashupSolves.tla` still describes the code at the new commit).
+Sync commit: `9b4d832` (move forward only after confirming `mashup_solves.qnt` still describes the code at the new commit).
 Covered: `MashupService::check`, `give_up`, `refresh` (src/mashup/service.rs:470-545); `Store::record_mashup_solves`, `mark_mashup_gave_up`, `finish_mashup`, `replace_cell` (guard comparison), `cancel_mashup` (src/store/mashup.rs:302, 407, 484-551); `MashupService::tick` finish path (src/mashup/tick.rs:58-66); `run`/`tx`/`write` atomicity (src/store/base.rs:500-535).
-Each action in `MashupSolves.tla` carries its file:line in a comment.
+Each action in `mashup_solves.qnt` carries its file:line in a comment.
 
 ## Bounds and assumptions
 
+This model replaced an earlier TLA+ model of the same code.
+
+- Bound: 12 steps is the longest possible run (2 players x 4 check steps, 2 give-ups, 2 tick steps), so a pass covers every behaviour of this model.
 - 2 players, 2 problems, 1 contest, each player runs `check` once and may give up once, tick finishes once. The Codeforces read returns any subset of problems.
 - Each store call is one atomic step (one connection thread, base.rs:500-535). Separate store calls inside one service method are separate steps.
 - Not modeled: `cancel_mashup` (matches only status='lobby', store/mashup.rs:409, never an active contest), `replace_claimed` and bingo modes, `ends_at` filtering of solves, the tick's own `read_players` reads (same task, runs before the finish, tick.rs:40-56), several contests, two ticks at once, restarts.
@@ -45,12 +49,12 @@ Each action in `MashupSolves.tla` carries its file:line in a comment.
 
 ## Real bug or modeling error
 
-Read the counterexample as steps. Open each cited file:line. If every step is a real call order the code allows (two Discord handlers and the tick run concurrently on the tokio runtime), it is a real bug: keep the property. If a step needs an order the code forbids, or the model lacks a guard the code has, fix the `.tla` and its comment, not the property. Never weaken an invariant to get a pass.
+Read the counterexample as steps. Open each cited file:line. If every step is a real call order the code allows (two Discord handlers and the tick run concurrently on the tokio runtime), it is a real bug: keep the property. If a step needs an order the code forbids, or the model lacks a guard the code has, fix the `.qnt` and its comment, not the property. Never weaken an invariant to get a pass.
 
 ## After changing the covered code
 
-1. Run `real`. Compare with the table. 2. If you added a guard, flip its switch in `real.cfg`/`real-finish.cfg` and expect pass. 3. If you added a new writer of `mashup_solves` or `mashups.status`, add an action and a file:line comment. 4. Re-run the break variants: both must still fail. 5. Update the sync commit.
+1. Run `real`. Compare with the table. 2. If you added a guard, flip its switch in the `real` instance and expect pass. 3. If you added a new writer of `mashup_solves` or `mashups.status`, add an action and a file:line comment. 4. Re-run the break variants: both must still fail. 5. Update the sync commit.
 
 ## Break demo (done at 9b4d832)
 
-Scratch variants `break-no-active-guard` and `break-no-rate-in-tx` start from `fixed` (passes) and remove one guard each, mirroring leaving `record_mashup_solves` without the `active = 1` check and `finish_mashup` without ratings computed in its transaction. Both fail with a counterexample. The variants stay in the repo as `.cfg` files; no product code was edited.
+Scratch variants `break-no-active-guard` and `break-no-rate-in-tx` start from `fixed` (passes) and remove one guard each, mirroring leaving `record_mashup_solves` without the `active = 1` check and `finish_mashup` without ratings computed in its transaction. Both fail with a counterexample. The variants stay in the repo as instance modules; no product code was edited.
