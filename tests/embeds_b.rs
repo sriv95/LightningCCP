@@ -248,9 +248,9 @@ fn contest_embed_lobby_active_cancelled() {
     assert!(desc(&e).contains("problems rated 800-1200") && desc(&e).contains("20 min per wrong attempt") && desc(&e).contains("<@1000> ([h"));
     let (view, by_key) = scenario("c_active");
     let text = mashup_embed(&view, &by_key).unwrap().description.unwrap();
-    assert!(text.contains("A. [1A Name") && text.contains("C. [3A Name") && text.contains("(1200)"));
-    assert_eq!(text.lines().last().unwrap(), "4\\. [h3](https://codeforces.com/profile/h3) - 0 solved, 0:00 (gave up)");
-    assert_eq!(mashup_embed(&scenario("c_finished").0, &by_key).unwrap().title.as_deref(), Some("Mashup contest - final standings"));
+    assert!(text.contains("**A** [1A · Name") && text.contains("**C** [3A · Name") && text.contains("· 1200"));
+    assert!(text.ends_with("- ~~<@3> · h3~~ gave up"));
+    assert_eq!(mashup_embed(&scenario("c_finished").0, &by_key).unwrap().title.as_deref(), Some("🏆 Mashup · final"));
     assert_eq!(mashup_embed(&scenario("c_cancelled_nonote").0, &by_key).unwrap().title.as_deref(), Some("Mashup cancelled"));
 }
 
@@ -259,8 +259,8 @@ fn team_contest_embeds() {
     // test_team_contest_embeds_and_refresh_skips_finished_teams
     let (view, by_key) = scenario("c_team_active");
     let e = mashup_embed(&view, &by_key).unwrap();
-    assert_eq!(e.title.as_deref(), Some("Team mashup"));
-    assert!(desc(&e).contains("1\\. Team 1 (<@1>, <@3>) - 2 solved"));
+    assert_eq!(e.title.as_deref(), Some("🏁 Team mashup · live"));
+    assert!(desc(&e).contains("1 T1   2 "));
     let (view, by_key) = scenario("c_lobby_team");
     assert!(desc(&mashup_embed(&view, &by_key).unwrap()).contains("Team 1: <@1000> ([a](https://codeforces.com/profile/a)), <@3> ([c](https://codeforces.com/profile/c))\nTeam 3: <@2> ([b\\_](https://codeforces.com/profile/b_))\nTeam 4: <@4> ([d](https://codeforces.com/profile/d))\n"));
 }
@@ -351,4 +351,105 @@ fn contest_standings_over_the_limit_fall_back_to_plain_handles() {
 #[test]
 fn bingo_standings_over_the_limit_fall_back_to_plain_handles() {
     plain_and_short("b_active_classic");
+}
+
+// ---- the contest grid (host-contest samples) ----
+
+/// The sample contest: solo (five players) or teams (1 = alice + bobby, 2 = chan + dao, 3 = eve), live or finished.
+fn sample(team: bool, finished: bool) -> (MashupView, HashMap<String, Problem>) {
+    let mashup = json!({"id": 1, "guild_id": 1, "channel_id": 1, "message_id": 1, "host_id": 1, "min_rating": 800, "max_rating": 1400,
+        "count": 4, "duration_seconds": 7200, "penalty_minutes": 10, "status": if finished { "finished" } else { "active" },
+        "created_at": 0, "started_at": 1000, "ends_at": 8200, "teams": if team { 3 } else { 10 }, "max_players": 10, "rated": 1,
+        "team_size": if team { 2 } else { 1 }, "tags": "dp,math", "exclude_tags": "geometry", "contest_id": null, "mode": "contest",
+        "size": 3, "win": "line", "thread_id": null, "log_board_id": null});
+    let who = [(1, "alice_cf", 1, 12), (2, "bobby", 1, 3), (3, "chan99", 2, -10), (4, "dao_x", 2, if team { -10 } else { -15 }), (5, "eve", 3, 30)];
+    let players = who
+        .iter()
+        .enumerate()
+        .map(|(n, (id, h, t, d))| json!({"user_id": id, "handle": h, "joined_at": n, "team": if team { *t } else { n as i64 + 1 }, "delta": if finished { json!(d) } else { json!(null) }, "active": finished.then_some(false).unwrap_or(*id != 4)}))
+        .collect::<Vec<_>>();
+    let at = |m: i64| 1000 + m * 60;
+    let solves = json!([[1, [["1900A", at(4), 0], ["1901B", at(18), 1], ["1902C", at(47), 0]]], [2, [["1900A", at(6), 0], ["1902C", at(39), 2]]],
+        [3, [["1901B", at(22), 0]]], [5, [["1900A", at(3), 0], ["1901B", at(15), 0], ["1902C", at(31), 0], ["1903D", at(88), 1]]]]);
+    let problems = json!([["1900A", 800], ["1901B", 1000], ["1902C", 1200], ["1903D", 1400]]);
+    let by_key = json!({"1900A": {"contest_id": 1900, "index": "A", "name": "Sum Game", "rating": 800}, "1901B": {"contest_id": 1901, "index": "B", "name": "Two Arrays", "rating": 1000},
+        "1902C": {"contest_id": 1902, "index": "C", "name": "Grid Walk", "rating": 1200}, "1903D": {"contest_id": 1903, "index": "D", "name": "Tree Paint", "rating": 1400}});
+    (view_of(&json!({"mashup": mashup, "problems": problems, "players": players, "solves": solves, "note": null, "cells": []})), by_key_of(&by_key))
+}
+
+fn grid_of(e: &EmbedData) -> Vec<&str> {
+    desc(e).split("```\n").nth(1).unwrap().lines().collect()
+}
+
+#[test]
+fn solo_live_grid() {
+    let (view, by_key) = sample(false, false);
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert_eq!(e.title.as_deref(), Some("🏁 Mashup · live"));
+    assert!(desc(&e).starts_with("Host <@1> · ends <t:8200:R>\n4 problems 800-1400 · 2h · wrong try +10 min\ndp, math · without geometry\n\n**Problems**\n**A** [1900A · Sum Game](https://codeforces.com/problemset/problem/1900/A) · 800\n"));
+    assert_eq!(grid_of(&e), ["# Player   Sol Time A  B    C    D", "1 eve      4   2:27 3* 15*  31*  88*-1", "2 alice_cf 3   1:19 4  18-1 47   .", "3 bobby    2   1:05 6  .    39-2 .", "4 chan99   1   0:22 .  22   .    .", "5 dao_x    gave up"]);
+    assert!(desc(&e).contains("**Players**\n- <@5> · [eve](https://codeforces.com/profile/eve)\n"));
+    assert!(desc(&e).ends_with("- ~~<@4> · dao\\_x~~ gave up"));
+    assert_eq!(e.footer.as_deref(), Some("Minutes after start · * first solve · -N wrong tries (+10 min each)"));
+}
+
+#[test]
+fn team_live_and_final_grid() {
+    let (view, by_key) = sample(true, false);
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert_eq!(e.title.as_deref(), Some("🏁 Team mashup · live"));
+    assert!(desc(&e).contains("3 teams of up to 2 · dp, math · without geometry\n"));
+    assert_eq!(grid_of(&e), ["# Team Sol Time A  B    C    D", "1 T3   4   2:27 3* 15*  31*  88*-1", "2 T1   3   1:31 4  18-1 39-2 .", "3 T2   1   0:22 .  22   .    ."]);
+    assert!(desc(&e).contains("**Teams**\n**T3**\n- <@5> · [eve](https://codeforces.com/profile/eve)\n**T1**\n- <@1> · [alice\\_cf](https://codeforces.com/profile/alice_cf)\n"));
+    let (view, by_key) = sample(true, true);
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert_eq!(e.title.as_deref(), Some("🏆 Team mashup · final"));
+    assert!(desc(&e).starts_with("Host <@1> · ended <t:8200:f>\n"));
+    assert_eq!(grid_of(&e), ["# Team Sol Time Rtg A  B    C    D", "1 T3   4   2:27 +30 3* 15*  31*  88*-1", "2 T1   3   1:31 +12 4  18-1 39-2 .", "3 T2   1   0:22 -10 .  22   .    ."]);
+    assert!(e.footer.unwrap().ends_with(" · Rtg = change for each member"));
+    // the thread board: title and the same grid, no header
+    let b = log_board_embed(&view).unwrap();
+    assert_eq!(b.title.as_deref(), Some("Standings"));
+    assert!(desc(&b).starts_with("```\n# Team Sol Time Rtg"));
+}
+
+#[test]
+fn solo_final_grid_has_ratings_and_a_long_handle_is_cut() {
+    let (mut view, by_key) = sample(false, true);
+    view.players[0].handle = "alice_cf_the_great".into();
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert_eq!(grid_of(&e)[0], "# Player     Sol Time Rtg A  B    C    D");
+    assert_eq!(grid_of(&e)[2], "2 alice_cf_… 3   1:19 +12 4  18-1 47   .");
+    assert_eq!(grid_of(&e)[5], "5 dao_x      0   0:00 -15 .  .    .    .");
+    // the list keeps the full handle
+    assert!(desc(&e).contains("· [alice\\_cf\\_the\\_great](https://codeforces.com/profile/alice_cf_the_great)"));
+}
+
+#[test]
+fn grid_over_the_limit_drops_links_then_rows() {
+    let (mut view, by_key) = sample(false, false);
+    let p = view.players[0].clone();
+    view.players = (1..=50).map(|n| MashupPlayer { user_id: 100_000_000_000_000_000 + n, handle: format!("{}{n:02}", "a".repeat(22)), team: Some(n), ..p.clone() }).collect();
+    view.solves.clear();
+    let d = mashup_embed(&view, &by_key).unwrap().description.unwrap();
+    assert!(d.chars().count() <= 4096 && !d.contains("codeforces.com/profile") && d.contains(&"a".repeat(22)));
+    assert!(d.matches("```").count() == 2, "code block stays closed");
+    // many problems and teams: rows are cut
+    view.problems = (0..10).map(|n| (format!("{}A", 1900 + n), 800)).collect();
+    let d = mashup_embed(&view, &by_key).unwrap().description.unwrap();
+    assert!(d.chars().count() <= 4096 && d.matches("```").count() == 2);
+}
+
+/// Writes the rendered samples for review: `SAMPLES_OUT=<file> cargo test --test embeds_b write_samples`.
+#[test]
+fn write_samples() {
+    let Ok(out) = std::env::var("SAMPLES_OUT") else { return };
+    let mut text = String::new();
+    for (label, team, finished) in [("SOLO LIVE", false, false), ("TEAM LIVE", true, false), ("TEAM FINAL", true, true)] {
+        let (view, by_key) = sample(team, finished);
+        for (what, e) in [("embed", mashup_embed(&view, &by_key).unwrap()), ("thread board", log_board_embed(&view).unwrap())] {
+            text += &format!("===== {label} {what} =====\n[TITLE] {}\n{}\n[FOOTER] {}\n\n", e.title.unwrap(), e.description.unwrap(), e.footer.unwrap_or_default());
+        }
+    }
+    std::fs::write(out, text).unwrap();
 }

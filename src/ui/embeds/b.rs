@@ -299,7 +299,10 @@ fn bingo_grid(view: &MashupView) -> Result<String> {
 /// The current board (a bingo's grid, a contest's standings) for the newest message of the solve log thread.
 pub fn log_board_embed(view: &MashupView) -> Result<EmbedData> {
     let text = if view.mashup.mode == "contest" {
-        standings_lines(view, &letters(view)?, false)?.join("\n")
+        let text = contest_description(view, &[])?;
+        let text = text.strip_prefix("**Standings**\n").unwrap_or(&text).to_string(); // the title says it
+        let finished = view.mashup.status == "finished";
+        return Ok(EmbedData::new("Standings", Some(GOLD)).description(text).footer(legend(finished)));
     } else {
         let mut text = format!("```\n{}\n```", bingo_grid(view)?);
         if view.mashup.status == "finished" {
@@ -424,32 +427,98 @@ fn bingo_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Result<E
     Ok(embed)
 }
 
-fn standings_lines(view: &MashupView, letters: &HashMap<&str, char>, linked: bool) -> Result<Vec<String>> {
+/// The legend under the contest standings.
+fn legend(finished: bool) -> String {
+    let rtg = if finished { " · Rtg = change for each member" } else { "" };
+    format!("Minutes after start · * first solve · -N wrong tries (+10 min each){rtg}")
+}
+
+/// A grid cell: minutes after the start, `*` for the first solve, `-N` wrong tries, `.` unsolved.
+fn cell(r: &MashupRank, key: &str, first: Option<&i64>) -> String {
+    let Some(t) = r.times.get(key) else { return ".".into() };
+    let star = if first == Some(t) { "*" } else { "" };
+    let wrong = r.wrong.get(key).copied().filter(|w| *w != 0).map_or(String::new(), |w| format!("-{w}"));
+    format!("{}{star}{wrong}", t.div_euclid(60))
+}
+
+/// The first `rows` standings as an aligned code block, then the members under a bold heading.
+fn standings_block(view: &MashupView, letters: &HashMap<&str, char>, linked: bool, rows: usize) -> Result<String> {
     let m = &view.mashup;
-    let team_solves = view.team_solves()?;
-    let mut lines = Vec::new();
-    for r in view.standings()? {
-        // Python sorts the times dict (insertion order) by time; ties keep the order of the team's solves
-        let mut done: Vec<(&str, i64)> =
-            solves_of(&team_solves, r.user_id).iter().filter_map(|(k, _)| r.times.get(k).map(|t| (k.as_str(), *t))).collect();
-        done.sort_by_key(|&(_, t)| t);
-        let mut parts = Vec::new();
-        for (k, t) in done {
-            let l = letters.get(k).ok_or_else(|| anyhow!("KeyError {k}"))?;
-            let w = r.wrong.get(k).ok_or_else(|| anyhow!("KeyError {k}"))?;
-            parts.push(format!("{l} {}m{}", t.div_euclid(60), if *w != 0 { format!(" ({w} wrong)") } else { String::new() }));
-        }
-        let detail = if parts.is_empty() { String::new() } else { format!(" ({})", parts.join(", ")) };
-        let mut line = format!("{}\\. {} - {} solved, {}{detail}", r.rank, who_of(view, &r, linked), r.solved, format_hm(r.total_seconds));
-        line += gave_up(view, &r)?;
-        if m.status == "finished"
-            && let Some(change) = mashup_change(view, &r)
-        {
-            line += &format!(", rating {change:+}");
-        }
-        lines.push(line);
+    let (solo, finished) = (m.team_size == 1, m.status == "finished");
+    let all = view.standings()?;
+    // the first solve of a problem is the earliest time over all teams, shown or not
+    let firsts: HashMap<&str, i64> =
+        view.problems.iter().filter_map(|(k, _)| all.iter().filter_map(|r| r.times.get(k).copied()).min().map(|t| (k.as_str(), t))).collect();
+    let ranks = &all[..rows.min(all.len())];
+    let mut head: Vec<String> = ["#", if solo { "Player" } else { "Team" }, "Sol", "Time"].map(String::from).into();
+    if finished {
+        head.push("Rtg".into());
     }
-    Ok(lines)
+    head.extend(view.problems.iter().map(|(k, _)| letters[k.as_str()].to_string()));
+    let mut table = vec![head];
+    for r in ranks {
+        let name = if !solo {
+            format!("T{}", r.user_id)
+        } else if r.handle.chars().count() > 10 {
+            format!("{}…", r.handle.chars().take(9).collect::<String>())
+        } else {
+            r.handle.clone()
+        };
+        let mut row = vec![r.rank.to_string(), name];
+        if gave_up(view, r)? != "" {
+            row.push("gave up".into());
+        } else {
+            row.extend([r.solved.to_string(), format_hm(r.total_seconds)]);
+            if finished {
+                row.push(mashup_change(view, r).map_or("-".into(), |c| format!("{c:+}")));
+            }
+            for (k, _) in &view.problems {
+                row.push(cell(r, k, firsts.get(k.as_str())));
+            }
+        }
+        table.push(row);
+    }
+    let width: Vec<usize> =
+        (0..table[0].len()).map(|c| table.iter().filter_map(|row| row.get(c)).filter(|t| *t != "gave up").map(|t| t.chars().count()).max().unwrap_or(0)).collect();
+    let grid: Vec<String> = table
+        .iter()
+        .map(|row| rstrip(&row.iter().zip(&width).map(|(t, w)| format!("{t}{}", " ".repeat(w.saturating_sub(t.chars().count())))).collect::<Vec<_>>().join(" ")).to_string())
+        .collect();
+    let mut out = vec!["**Standings**".to_string(), format!("```\n{}\n```", grid.join("\n")), format!("**{}**", if solo { "Players" } else { "Teams" })];
+    for r in ranks {
+        if !solo {
+            out.push(format!("**T{}**", r.user_id));
+        }
+        for p in view.players.iter().filter(|p| p.team == Some(r.user_id)) {
+            let left = m.status == "active" && !p.active;
+            out.push(if left {
+                format!("- ~~<@{}> · {}~~ gave up", p.user_id, esc(&p.handle))
+            } else {
+                format!("- <@{}> · {}", p.user_id, handle_of(&p.handle, linked))
+            });
+        }
+    }
+    Ok(out.join("\n"))
+}
+
+/// `head` lines plus the standings block, within Discord's limit: drop the profile links first, then rows.
+fn contest_description(view: &MashupView, head: &[String]) -> Result<String> {
+    let letters = letters(view)?;
+    let build = |linked, rows| Ok::<_, anyhow::Error>(head.iter().cloned().chain([standings_block(view, &letters, linked, rows)?]).collect::<Vec<_>>().join("\n"));
+    let fits = |t: &String| t.chars().count() <= DESCRIPTION_MAX;
+    for linked in [true, false] {
+        let text = build(linked, usize::MAX)?;
+        if fits(&text) {
+            return Ok(text);
+        }
+    }
+    for rows in (0..view.standings()?.len()).rev() {
+        let text = build(false, rows)?;
+        if fits(&text) {
+            return Ok(text);
+        }
+    }
+    build(false, 0)
 }
 
 pub fn mashup_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Result<EmbedData> {
@@ -494,16 +563,44 @@ pub fn mashup_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Res
     }
     let letters = letters(view)?;
     let finished = m.status == "finished";
-    let mut lines = vec![format!("Host: <@{}> | {} | {}", m.host_id, setup(view), ends_line(m)), String::new(), "**Problems**".into()];
+    let title = format!("{} · {}", if m.team_size == 1 { "🏁 Mashup" } else { "🏁 Team mashup" }, if finished { "final" } else { "live" });
+    let title = if finished { title.replacen('🏁', "🏆", 1) } else { title };
+    let ends = if finished { format!("ended <t:{}:f>", opt(m.ends_at)) } else { format!("ends <t:{}:R>", opt(m.ends_at)) };
+    let penalty = if m.penalty_minutes != 0 { format!("wrong try +{} min", m.penalty_minutes) } else { "no penalty".into() };
+    let mut extra = Vec::new();
+    if m.team_size != 1 {
+        extra.push(format!("{} teams{}", m.teams, if m.team_size > 1 { format!(" of up to {}", m.team_size) } else { String::new() }));
+    }
+    if let Some(c) = m.contest_id.filter(|c| *c != 0) {
+        extra.push(format!("virtual contest {c}"));
+    }
+    if !m.tags.is_empty() {
+        extra.push(m.tags.replace(',', ", "));
+    }
+    if !m.exclude_tags.is_empty() {
+        extra.push(format!("without {}", m.exclude_tags.replace(',', ", ")));
+    }
+    if m.rated == 0 {
+        extra.push("unrated".into());
+    }
+    let hours = format!("{}{}{}", m.duration_seconds / 3600, "h", if m.duration_seconds % 3600 >= 60 { format!(" {}m", m.duration_seconds % 3600 / 60) } else { String::new() });
+    let hours = if m.duration_seconds < 3600 { format!("{}m", m.duration_seconds / 60) } else { hours };
+    let mut head = vec![
+        format!("Host <@{}> · {ends}", m.host_id),
+        format!("{} problems {}-{} · {hours} · {penalty}", m.count, m.min_rating, m.max_rating),
+    ];
+    if !extra.is_empty() {
+        head.push(extra.join(" · "));
+    }
+    head.extend(["".into(), "**Problems**".into()]);
     for (key, rating) in &view.problems {
         let name = match by_key.get(key) {
-            Some(p) => format!("[{key} {}]({})", esc(&p.name), p.url()),
+            Some(p) => format!("[{key} · {}]({})", esc(&p.name), p.url()),
             None => key.clone(),
         };
-        lines.push(format!("{}. {name} ({rating})", letters[key.as_str()]));
+        head.push(format!("**{}** {name} · {rating}", letters[key.as_str()]));
     }
-    lines.extend(["".into(), "**Standings**".into()]);
-    let description = fit(|linked| Ok(lines.iter().cloned().chain(standings_lines(view, &letters, linked)?).collect::<Vec<_>>().join("\n")))?;
-    let title = format!("{}{}", if m.team_size == 1 { "Mashup contest" } else { "Team mashup" }, if finished { " - final standings" } else { "" });
-    Ok(EmbedData::new(title, Some(if finished { GREEN } else { GOLD })).description(description))
+    head.push("".into());
+    let description = contest_description(view, &head)?;
+    Ok(EmbedData::new(title, Some(if finished { GREEN } else { GOLD })).description(description).footer(legend(finished)))
 }
