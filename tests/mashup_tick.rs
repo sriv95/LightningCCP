@@ -457,7 +457,7 @@ async fn classic_line_win_ends_the_bingo_and_rates_it() {
     assert_eq!(ranks, [("h1".to_string(), 1, 3, 1), ("h2".to_string(), 2, 2, 0)]);
     let by_handle = |h: &str| done.players.iter().find(|p| p.handle == h).unwrap().delta.unwrap();
     assert!(by_handle("h1") > 0 && 0 > by_handle("h2"));
-    assert!(mashup_embed(&done, &HashMap::new()).unwrap().description.unwrap().contains("[1]")); // the board shows the owner
+    assert!(mashup_embed(&done, &HashMap::new()).unwrap().description.unwrap().contains("  h1  h1")); // the board shows the owner
 }
 
 #[tokio::test]

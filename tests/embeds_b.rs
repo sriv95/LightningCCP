@@ -275,18 +275,17 @@ fn bingo_embeds() {
     assert!(desc(&e).contains("3x3 classic bingo, the first full line wins"));
     let (view, by_key) = scenario("b_active_empty");
     let e = mashup_embed(&view, &by_key).unwrap();
-    assert_eq!(e.title.as_deref(), Some("Bingo"));
-    assert_eq!(e.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Row 1", "Row 2", "Row 3"]);
-    assert!(e.fields[0].value.contains("codeforces.com"));
+    assert_eq!(e.title.as_deref(), Some("🎯 Bingo · live (Rated)"));
+    assert!(e.fields.is_empty() && desc(&e).contains("**Open**\nA1 [1000B](https://codeforces.com"));
     let (view, by_key) = scenario("b_finished_classic");
     let e = mashup_embed(&view, &by_key).unwrap();
-    assert_eq!(e.title.as_deref(), Some("Bingo - final standings"));
+    assert_eq!(e.title.as_deref(), Some("🏆 Bingo · final (Rated)"));
     assert!(e.fields.iter().all(|f| f.name == "Solve log"));
     let (view, by_key) = scenario("b_lobby_replace_tags");
     assert_eq!(desc(&mashup_embed(&view, &by_key).unwrap()).matches("replace bingo").count(), 1);
     // test_classic_line_win_ends_the_bingo_and_rates_it: the board shows the owner
     let (view, by_key) = scenario("b_full_line_end");
-    assert!(desc(&mashup_embed(&view, &by_key).unwrap()).contains("[1]"));
+    assert!(grid_of(&mashup_embed(&view, &by_key).unwrap())[1].starts_with("1  h1"));
 }
 
 #[test]
@@ -295,9 +294,66 @@ fn solve_log_names_the_team_and_the_player() {
     let (view, by_key) = scenario("b_team_active");
     let e = mashup_embed(&view, &by_key).unwrap();
     let field = e.fields.iter().find(|f| f.name == "Solve log").unwrap();
-    let lines: Vec<&str> = field.value.lines().collect();
-    assert_eq!(lines.len(), 3);
-    assert!(lines[0].ends_with("- Team 2 (<@3>)") && lines[1].ends_with("- Team 2 (<@3>)") && lines[2].ends_with("- Team 1 (<@5>)"));
+    assert_eq!(field.value, "✅ T2 · <@3> claimed C1 [1002B](<https://codeforces.com/problemset/problem/1002/B>) · 1000 · 3 min in");
+}
+
+#[test]
+fn bingo_team_board_open_list_and_standings() {
+    let (view, by_key) = scenario("b_team_active");
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert_eq!(e.title.as_deref(), Some("🎯 Team bingo · live (Rated)"));
+    assert!(desc(&e).starts_with("Host <@1000> · ends <t:9200:R>\n3x3 classic · first full line wins\n9 problems 800-1200 · 2h · 2 teams of up to 2\n\n**Board**\n```\n"));
+    assert_eq!(grid_of(&e), ["   A      B      C", "1  T1     T2     T2", "2  1003B  1004B  1005B", "3  1006B  1007B  1008B"]);
+    // coordinates, links outside the code blocks
+    assert!(desc(&e).contains("**Open**\nA2 [1003B](https://codeforces.com/problemset/problem/1003/B) · 1100\nB2 "));
+    assert!(!desc(&e).contains("A1 ["));
+    assert_eq!(desc(&e).split("```").enumerate().filter(|(i, t)| i % 2 == 1 && (t.contains("](") || t.contains("<@"))).count(), 0);
+    // plural-free headers
+    assert_eq!(standings_of(&e), ["# Team Squares Lines", "1 T2   2       0", "2 T1   1       0"]);
+    assert!(desc(&e).contains("**Teams**\n**T2**\n- <@2> · [b](https://codeforces.com/profile/b)\n"));
+    assert_eq!(e.footer.as_deref(), Some("T# = team that claimed the square"));
+}
+
+fn standings_of(e: &EmbedData) -> Vec<&str> {
+    desc(e).split("```\n").nth(3).unwrap().lines().take_while(|l| *l != "```").collect()
+}
+
+#[test]
+fn bingo_solo_board_cuts_handles_and_final_shows_rtg_only_when_rated() {
+    let (mut view, by_key) = scenario("b_finished_classic");
+    view.players[0].handle = "alice_cf_the_great".into();
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert_eq!(grid_of(&e)[1], "1  alice  alice  alice");
+    assert_eq!(standings_of(&e)[0], "# Player     Squares Lines Rtg");
+    assert!(standings_of(&e)[1].starts_with("1 alice_cf_… 3") && standings_of(&e)[1].ends_with("+20"));
+    assert!(desc(&e).contains("**Players**") && !desc(&e).contains("**Open**"));
+    assert_eq!(e.footer.as_deref(), Some("cells show who claimed the square · Rtg = change for each member"));
+    assert!(e.title.as_deref().unwrap().ends_with("final (Rated)") && desc(&e).starts_with("Host <@1000> · ended <t:9200:f>\n"));
+    view.mashup.rated = 0;
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert_eq!(standings_of(&e)[0], "# Player     Squares Lines");
+    assert_eq!(e.footer.as_deref(), Some("cells show who claimed the square"));
+    assert!(e.title.unwrap().ends_with("final (Unrated)"));
+}
+
+#[test]
+fn bingo_gave_up_is_struck_in_the_list_and_marked_in_the_grid() {
+    let (view, by_key) = scenario("b_active_replace");
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert!(desc(&e).contains("- ~~<@2> · h2\\_x~~ gave up"));
+    assert!(standings_of(&e).contains(&"2 h2_x   gave up"));
+}
+
+#[test]
+fn bingo_cap_drops_links_then_cuts_the_open_list_then_rows() {
+    let (mut view, by_key) = scenario("b_full_size");
+    let p = view.players[0].clone();
+    view.players = (1..=50).map(|n| MashupPlayer { user_id: 100_000_000_000_000_000 + n, handle: format!("{}{n:02}", "a".repeat(22)), team: Some(n), ..p.clone() }).collect();
+    view.solves.clear();
+    let d = mashup_embed(&view, &by_key).unwrap().description.unwrap();
+    assert!(d.chars().count() <= 4096 && !d.contains("codeforces.com/profile") && d.matches("```").count() == 4);
+    assert!(d.contains("codeforces.com/problemset") || d.contains("more\n"), "open list is cut only after the links went");
+    assert!(d.contains("**Open**"));
 }
 
 #[test]

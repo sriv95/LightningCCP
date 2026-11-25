@@ -766,13 +766,12 @@ async fn bingo_embeds_and_rematch() {
     e.svc.join(lobby.mashup.id, 2, None).await.unwrap();
     let view = e.svc.start(lobby.mashup.id, 1).await.unwrap();
     let em = mashup_embed(&view, &by_key).unwrap();
-    assert_eq!(em.title.as_deref(), Some("Bingo"));
-    assert_eq!(em.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Row 1", "Row 2", "Row 3"]);
-    assert!(em.fields[0].value.contains("codeforces.com"));
+    assert_eq!(em.title.as_deref(), Some("🎯 Bingo · live (Rated)"));
+    assert!(em.fields.is_empty() && em.description.as_deref().unwrap().contains("**Open**\nA1 [") && em.description.as_deref().unwrap().contains("codeforces.com"));
     e.set_time(view.mashup.ends_at.unwrap());
     e.svc.tick().await.unwrap();
     let done = e.svc.view(view.mashup.id, None).await.unwrap();
-    assert_eq!(mashup_embed(&done, &by_key).unwrap().title.as_deref(), Some("Bingo - final standings"));
+    assert_eq!(mashup_embed(&done, &by_key).unwrap().title.as_deref(), Some("🏆 Bingo · final (Rated)"));
     let again = e.svc.rematch(view.mashup.id, 2, 5).await.unwrap();
     let m = &again.mashup;
     assert_eq!((m.mode.as_str(), m.size, m.win.as_str(), m.count), ("classic", 3, "line", 9));

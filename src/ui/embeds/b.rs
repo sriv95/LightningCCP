@@ -252,6 +252,7 @@ pub fn log_message(view: &MashupView, entry: &LogEntry, by_key: &HashMap<String,
 }
 
 /// The newest claims, newest first, that fit a field: when, problem, team and who solved.
+#[allow(dead_code)] // the thread restyle (stage 2) replaces it
 fn bingo_log(view: &MashupView) -> Result<String> {
     let mut out: Vec<String> = Vec::new();
     let mut size = 0usize;
@@ -397,39 +398,156 @@ fn bingo_standings_lines(view: &MashupView, linked: bool) -> Result<Vec<String>>
     Ok(lines)
 }
 
+#[allow(dead_code)]
 fn ends_line(m: &MashupRow) -> String {
     if m.status == "finished" { format!("Ended <t:{}:f>", opt(m.ends_at)) } else { format!("Ends <t:{}:R>", opt(m.ends_at)) }
 }
 
-/// The board, the open problems by row and the standings.
+/// A board square's column letter and row number: "C2".
+fn coord(cell: usize, size: usize) -> Result<String> {
+    Ok(format!("{}{}", letter(cell % size)?, cell / size + 1))
+}
+
+/// The board grid: column letters over the squares, a claimed square shows its team (`T1`) or, solo, the
+/// first 5 characters of the player's handle; an open one shows its problem.
+fn board_grid(view: &MashupView) -> Result<String> {
+    let m = &view.mashup;
+    let size = usize::try_from(m.size)?;
+    let squares = view.board()?.squares;
+    let holder = |t: i64| {
+        if m.team_size != 1 {
+            return format!("T{t}");
+        }
+        view.players.iter().find(|p| p.team == Some(t)).map_or_else(|| format!("T{t}"), |p| p.handle.chars().take(5).collect())
+    };
+    let mut table = vec![std::iter::once(String::new()).chain((0..size).map(|c| letter(c).map(String::from)).collect::<Result<Vec<_>>>()?).collect::<Vec<_>>()];
+    for r in 0..m.size {
+        table.push(std::iter::once((r + 1).to_string()).chain(row_of(&squares, r, m.size).iter().map(|(key, _, team)| team.map_or_else(|| key.clone(), holder))).collect());
+    }
+    Ok(grid_text(&table, "  "))
+}
+
+/// The standings grid and the members: `#`, `Player` or `Team`, `Squares`, `Lines`, and `Rtg` when final and rated.
+fn bingo_standings_block(view: &MashupView, linked: bool, rows: usize) -> Result<String> {
+    let m = &view.mashup;
+    let solo = m.team_size == 1;
+    let all = view.standings()?;
+    let ranks = &all[..rows.min(all.len())];
+    let rtg = m.status == "finished" && m.rated != 0;
+    let mut head: Vec<String> = ["#", if solo { "Player" } else { "Team" }, "Squares", "Lines"].map(String::from).into();
+    if rtg {
+        head.push("Rtg".into());
+    }
+    let mut table = vec![head];
+    for r in ranks {
+        let mut row = vec![r.rank.to_string(), table_name(solo, r)];
+        if gave_up(view, r)? != "" {
+            row.push("gave up".into());
+        } else {
+            row.extend([r.solved.to_string(), r.lines.to_string()]);
+            if rtg {
+                row.push(mashup_change(view, r).map_or("-".into(), |c| format!("{c:+}")));
+            }
+        }
+        table.push(row);
+    }
+    let mut out = vec!["**Standings**".to_string(), format!("```\n{}\n```", grid_text(&table, " "))];
+    out.extend(roster(view, ranks, linked));
+    Ok(out.join("\n"))
+}
+
+/// The claim of a bingo square as one line: `✅ T1 · <@id> claimed C1 [1902C](<url>) · 1000 · 14 min in`.
+fn claim_line(view: &MashupView, e: &LogEntry, by_key: &HashMap<String, Problem>) -> Result<String> {
+    let m = &view.mashup;
+    let cell = view.cells.iter().find(|c| c.key == e.key).and_then(|c| c.cell).ok_or_else(|| anyhow!("no cell for {}", e.key))?;
+    let base = m.started_at.filter(|s| *s != 0).unwrap_or(e.at);
+    let minutes = e.at.checked_sub(base).ok_or_else(overflow)?.max(0) / 60;
+    let who = if m.team_size == 1 { format!("<@{}>", e.user) } else { format!("T{} · <@{}>", e.team, e.user) };
+    Ok(format!("✅ {who} claimed {} {} · {} · {minutes} min in", coord(usize::try_from(cell)?, usize::try_from(m.size)?)?, link(&e.key, by_key), e.rating))
+}
+
+/// The bingo message: header, board, the open problems by coordinate (live only) and the standings. Within
+/// Discord's limit: drop the profile links first, then cut the open list, then the standings rows.
+fn bingo_description(view: &MashupView, by_key: &HashMap<String, Problem>) -> Result<String> {
+    let m = &view.mashup;
+    let finished = m.status == "finished";
+    let size = usize::try_from(m.size)?;
+    let ends = if finished { format!("ended <t:{}:f>", opt(m.ends_at)) } else { format!("ends <t:{}:R>", opt(m.ends_at)) };
+    let win = if m.win == "line" { "first full line wins" } else { "most lines at the end wins" };
+    let replace = if m.mode == "replace" { format!(" · a claimed square gets a problem {BINGO_REPLACE_STEP} higher to take it over") } else { String::new() };
+    let mut length = vec![format!("{} problems {}", m.count, rating_range(m)), hours_of(m)];
+    length.extend(teams_label(m));
+    let mut head = vec![format!("Host <@{}> · {ends}", m.host_id), format!("{0}x{0} {1} · {win}{replace}", m.size, m.mode), length.join(" · ")];
+    let filters = filters_of(m);
+    if !filters.is_empty() {
+        head.push(filters.join(" · "));
+    }
+    head.extend(["".into(), "**Board**".into(), format!("```\n{}\n```", board_grid(view)?)]);
+    let open: Vec<String> = if finished {
+        Vec::new()
+    } else {
+        view.board()?
+            .squares
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, _, team))| team.is_none() || m.mode == "replace")
+            .map(|(i, (key, rating, _))| {
+                let name = by_key.get(key).map_or_else(|| key.clone(), |p| format!("[{key}]({})", p.url()));
+                Ok(format!("{} {name} · {rating}", coord(i, size)?))
+            })
+            .collect::<Result<_>>()?
+    };
+    let build = |linked, shown: usize, rows| {
+        let mut text = head.clone();
+        if !open.is_empty() {
+            text.push("**Open**".into());
+            text.extend(open.iter().take(shown).cloned());
+            if shown < open.len() {
+                text.push(format!("… {} more", open.len() - shown));
+            }
+        }
+        text.push("".into());
+        text.push(bingo_standings_block(view, linked, rows)?);
+        Ok::<_, anyhow::Error>(text.join("\n"))
+    };
+    let fits = |t: &String| t.chars().count() <= DESCRIPTION_MAX;
+    for linked in [true, false] {
+        let text = build(linked, open.len(), usize::MAX)?;
+        if fits(&text) {
+            return Ok(text);
+        }
+    }
+    for shown in (0..open.len()).rev() {
+        let text = build(false, shown, usize::MAX)?;
+        if fits(&text) {
+            return Ok(text);
+        }
+    }
+    for rows in (0..view.standings()?.len()).rev() {
+        let text = build(false, 0, rows)?;
+        if fits(&text) {
+            return Ok(text);
+        }
+    }
+    build(false, 0, 0)
+}
+
+/// The bingo message: title, board, open problems, standings, newest claim, footer.
 fn bingo_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Result<EmbedData> {
     let m = &view.mashup;
     let finished = m.status == "finished";
-    let grid = bingo_grid(view)?;
-    let head = [format!("Host: <@{}> | {} | {}", m.host_id, setup(view), ends_line(m)), format!("```\n{grid}\n```"), "**Standings** (the number in brackets is the team on the board)".into()];
-    let description = fit(|linked| Ok(head.iter().cloned().chain(bingo_standings_lines(view, linked)?).collect::<Vec<_>>().join("\n")))?;
-    let title = format!("{}{}", if m.team_size != 1 { "Team bingo" } else { "Bingo" }, if finished { " - final standings" } else { "" });
-    let mut embed = EmbedData::new(title, Some(if finished { GREEN } else { GOLD })).description(description);
-    let log = bingo_log(view)?;
-    if !log.is_empty() {
-        embed = embed.field("Solve log", log, false);
-    }
-    if !finished {
-        let board = view.board()?;
-        for r in 0..m.size {
-            // open problems by row, linked (a field holds 1024 characters)
-            let row: Vec<String> = row_of(&board.squares, r, m.size)
-                .iter()
-                .filter(|(_, _, team)| team.is_none() || m.mode == "replace")
-                .map(|(key, rating, _)| match by_key.get(key) {
-                    Some(p) => format!("[{key}]({}) {rating}", p.url()),
-                    None => format!("{key} {rating}"),
-                })
-                .collect();
-            if !row.is_empty() {
-                embed = embed.field(format!("Row {}", r + 1), row.join(" | "), false);
-            }
-        }
+    let title = format!(
+        "{} {} · {} ({})",
+        if finished { "🏆" } else { "🎯" },
+        if m.team_size != 1 { "Team bingo" } else { "Bingo" },
+        if finished { "final" } else { "live" },
+        rated_label(m)
+    );
+    let rtg = if finished && m.rated != 0 { " · Rtg = change for each member" } else { "" };
+    let footer = format!("{}{rtg}", if m.team_size != 1 { "T# = team that claimed the square" } else { "cells show who claimed the square" });
+    let mut embed = EmbedData::new(title, Some(if finished { GREEN } else { GOLD })).description(bingo_description(view, by_key)?).footer(footer);
+    if let Some(last) = view.log()?.last() {
+        embed = embed.field("Solve log", claim_line(view, last, by_key)?, false);
     }
     Ok(embed)
 }
@@ -465,14 +583,7 @@ fn standings_block(view: &MashupView, letters: &HashMap<&str, char>, linked: boo
     head.extend(view.problems.iter().map(|(k, _)| letters[k.as_str()].to_string()));
     let mut table = vec![head];
     for r in ranks {
-        let name = if !solo {
-            format!("T{}", r.user_id)
-        } else if r.handle.chars().count() > 10 {
-            format!("{}…", r.handle.chars().take(9).collect::<String>())
-        } else {
-            r.handle.clone()
-        };
-        let mut row = vec![r.rank.to_string(), name];
+        let mut row = vec![r.rank.to_string(), table_name(solo, r)];
         if gave_up(view, r)? != "" {
             row.push("gave up".into());
         } else {
@@ -486,13 +597,38 @@ fn standings_block(view: &MashupView, letters: &HashMap<&str, char>, linked: boo
         }
         table.push(row);
     }
+    let mut out = vec!["**Standings**".to_string(), format!("```\n{}\n```", grid_text(&table, " "))];
+    out.extend(roster(view, ranks, linked));
+    Ok(out.join("\n"))
+}
+
+/// A standings row's name in the grid: `T<n>` for a team, else the handle cut to 10 characters.
+fn table_name(solo: bool, r: &MashupRank) -> String {
+    if !solo {
+        format!("T{}", r.user_id)
+    } else if r.handle.chars().count() > 10 {
+        format!("{}…", r.handle.chars().take(9).collect::<String>())
+    } else {
+        r.handle.clone()
+    }
+}
+
+/// A table as aligned text, columns joined by `sep`; a "gave up" cell does not widen its column.
+fn grid_text(table: &[Vec<String>], sep: &str) -> String {
     let width: Vec<usize> =
         (0..table[0].len()).map(|c| table.iter().filter_map(|row| row.get(c)).filter(|t| *t != "gave up").map(|t| t.chars().count()).max().unwrap_or(0)).collect();
     let grid: Vec<String> = table
         .iter()
-        .map(|row| rstrip(&row.iter().zip(&width).map(|(t, w)| format!("{t}{}", " ".repeat(w.saturating_sub(t.chars().count())))).collect::<Vec<_>>().join(" ")).to_string())
+        .map(|row| rstrip(&row.iter().zip(&width).map(|(t, w)| format!("{t}{}", " ".repeat(w.saturating_sub(t.chars().count())))).collect::<Vec<_>>().join(sep)).to_string())
         .collect();
-    let mut out = vec!["**Standings**".to_string(), format!("```\n{}\n```", grid.join("\n")), format!("**{}**", if solo { "Players" } else { "Teams" })];
+    grid.join("\n")
+}
+
+/// The members under a bold `Players` / `Teams` heading, a player who left a live contest struck.
+fn roster(view: &MashupView, ranks: &[MashupRank], linked: bool) -> Vec<String> {
+    let m = &view.mashup;
+    let solo = m.team_size == 1;
+    let mut out = vec![format!("**{}**", if solo { "Players" } else { "Teams" })];
     for r in ranks {
         if !solo {
             out.push(format!("**T{}**", r.user_id));
@@ -506,7 +642,7 @@ fn standings_block(view: &MashupView, letters: &HashMap<&str, char>, linked: boo
             });
         }
     }
-    Ok(out.join("\n"))
+    out
 }
 
 /// `head` lines plus the standings block, within Discord's limit: drop the profile links first, then rows.
@@ -553,6 +689,11 @@ fn filters_of(m: &MashupRow) -> Vec<String> {
         v.push(format!("without {}", esc(&m.exclude_tags.replace(',', ", "))));
     }
     v
+}
+
+/// "3 teams of up to 2" in a team contest.
+fn teams_label(m: &MashupRow) -> Option<String> {
+    (m.team_size != 1).then(|| format!("{} teams{}", m.teams, if m.team_size > 1 { format!(" of up to {}", m.team_size) } else { String::new() }))
 }
 
 fn rated_label(m: &MashupRow) -> &'static str {
@@ -652,9 +793,7 @@ pub fn mashup_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Res
     let ends = if finished { format!("ended <t:{}:f>", opt(m.ends_at)) } else { format!("ends <t:{}:R>", opt(m.ends_at)) };
     let penalty = penalty_of(m);
     let mut extra = Vec::new();
-    if m.team_size != 1 {
-        extra.push(format!("{} teams{}", m.teams, if m.team_size > 1 { format!(" of up to {}", m.team_size) } else { String::new() }));
-    }
+    extra.extend(teams_label(m));
     extra.extend(filters_of(m));
     let hours = hours_of(m);
     let mut head = vec![
