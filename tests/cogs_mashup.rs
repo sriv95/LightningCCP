@@ -529,7 +529,7 @@ async fn embed_lobby_active_cancelled() {
     e.set_time(8200);
     let finals = e.svc.tick().await.unwrap();
     let embed = serde_json::to_value(CreateEmbed::from(mashup_embed(&finals[0], &by_key).unwrap())).unwrap();
-    assert_eq!(title(&embed), "🏆 Mashup · final");
+    assert_eq!(title(&embed), "🏆 Mashup · final (Rated)");
     let gone = e.svc.leave(e.lobby(cm(3)).await.mashup.id, 3).await.unwrap();
     assert_eq!(mashup_embed(&gone, &by_key).unwrap().title.as_deref(), Some("Mashup cancelled"));
     // /host contest posts the lobby with its buttons and remembers the message
@@ -564,7 +564,7 @@ async fn team_contest_embeds_and_refresh_skips_finished_teams() {
     assert!(tick_round(&e.svc, &out).await.is_some()); // the loop body
     assert_eq!(e.calls(), ["h2"]); // team 1 solved everything: neither h1 nor teammate h3 is read
     let embed = serde_json::to_value(CreateEmbed::from(mashup_embed(&e.svc.view(id, None).await.unwrap(), &HashMap::new()).unwrap())).unwrap();
-    assert_eq!(title(&embed), "🏁 Team mashup · live");
+    assert_eq!(title(&embed), "🏁 Team mashup · live (Rated)");
     assert!(desc(&embed).contains("1 T1   1 "));
 }
 
@@ -673,7 +673,7 @@ async fn start_button_opens_the_thread_edits_the_message_and_pings() {
     on_button(&e.svc, &out, Action::Start, id).await.unwrap();
     let ev = out.events();
     assert_eq!(ev[0], Ev::Defer);
-    assert!(matches!(&ev[1], Ev::Original { embed, row } if title(embed) == "🏁 Mashup · live" && buttons(row).len() == 2));
+    assert!(matches!(&ev[1], Ev::Original { embed, row } if title(embed) == "🏁 Mashup · live (Rated)" && buttons(row).len() == 2));
     assert_eq!(ev[2], Ev::Created { channel: 6, message: 77, name: format!("Contest {id} solve log") });
     assert_eq!(e.svc.view(id, None).await.unwrap().mashup.thread_id, Some(777));
     assert!(matches!(&ev[3], Ev::Sent { thread: 777, text, ping: true, .. } if text.starts_with("<@1>\nThe contest has started")));

@@ -250,7 +250,7 @@ fn contest_embed_lobby_active_cancelled() {
     let text = mashup_embed(&view, &by_key).unwrap().description.unwrap();
     assert!(text.contains("**A** [1A · Name") && text.contains("**C** [3A · Name") && text.contains("· 1200"));
     assert!(text.ends_with("- ~~<@3> · h3~~ gave up"));
-    assert_eq!(mashup_embed(&scenario("c_finished").0, &by_key).unwrap().title.as_deref(), Some("🏆 Mashup · final"));
+    assert_eq!(mashup_embed(&scenario("c_finished").0, &by_key).unwrap().title.as_deref(), Some("🏆 Mashup · final (Rated)"));
     assert_eq!(mashup_embed(&scenario("c_cancelled_nonote").0, &by_key).unwrap().title.as_deref(), Some("Mashup cancelled"));
 }
 
@@ -259,7 +259,7 @@ fn team_contest_embeds() {
     // test_team_contest_embeds_and_refresh_skips_finished_teams
     let (view, by_key) = scenario("c_team_active");
     let e = mashup_embed(&view, &by_key).unwrap();
-    assert_eq!(e.title.as_deref(), Some("🏁 Team mashup · live"));
+    assert_eq!(e.title.as_deref(), Some("🏁 Team mashup · live (Rated)"));
     assert!(desc(&e).contains("1 T1   2 "));
     let (view, by_key) = scenario("c_lobby_team");
     let f = mashup_embed(&view, &by_key).unwrap().fields;
@@ -378,10 +378,17 @@ fn grid_of(e: &EmbedData) -> Vec<&str> {
 }
 
 #[test]
+fn unrated_live_title() {
+    let (mut view, by_key) = sample(false, false);
+    view.mashup.rated = 0;
+    assert_eq!(mashup_embed(&view, &by_key).unwrap().title.as_deref(), Some("🏁 Mashup · live (Unrated)"));
+}
+
+#[test]
 fn solo_live_grid() {
     let (view, by_key) = sample(false, false);
     let e = mashup_embed(&view, &by_key).unwrap();
-    assert_eq!(e.title.as_deref(), Some("🏁 Mashup · live"));
+    assert_eq!(e.title.as_deref(), Some("🏁 Mashup · live (Rated)"));
     assert!(desc(&e).starts_with("Host <@1> · ends <t:8200:R>\n4 problems 800-1400 · 2h · wrong try +10 min\ndp, math · without geometry\n\n**Problems**\n**A** [1900A · Sum Game](https://codeforces.com/problemset/problem/1900/A) · 800\n"));
     assert_eq!(grid_of(&e), ["# Player   Sol Time A  B    C    D", "1 eve      4   2:27 3* 15*  31*  88*-1", "2 alice_cf 3   1:19 4  18-1 47   .", "3 bobby    2   1:05 6  .    39-2 .", "4 chan99   1   0:22 .  22   .    .", "5 dao_x    gave up"]);
     assert!(desc(&e).contains("**Players**\n- <@5> · [eve](https://codeforces.com/profile/eve)\n"));
@@ -393,13 +400,13 @@ fn solo_live_grid() {
 fn team_live_and_final_grid() {
     let (view, by_key) = sample(true, false);
     let e = mashup_embed(&view, &by_key).unwrap();
-    assert_eq!(e.title.as_deref(), Some("🏁 Team mashup · live"));
+    assert_eq!(e.title.as_deref(), Some("🏁 Team mashup · live (Rated)"));
     assert!(desc(&e).contains("3 teams of up to 2 · dp, math · without geometry\n"));
     assert_eq!(grid_of(&e), ["# Team Sol Time A  B    C    D", "1 T3   4   2:27 3* 15*  31*  88*-1", "2 T1   3   1:31 4  18-1 39-2 .", "3 T2   1   0:22 .  22   .    ."]);
     assert!(desc(&e).contains("**Teams**\n**T3**\n- <@5> · [eve](https://codeforces.com/profile/eve)\n**T1**\n- <@1> · [alice\\_cf](https://codeforces.com/profile/alice_cf)\n"));
     let (view, by_key) = sample(true, true);
     let e = mashup_embed(&view, &by_key).unwrap();
-    assert_eq!(e.title.as_deref(), Some("🏆 Team mashup · final"));
+    assert_eq!(e.title.as_deref(), Some("🏆 Team mashup · final (Rated)"));
     assert!(desc(&e).starts_with("Host <@1> · ended <t:8200:f>\n"));
     assert_eq!(grid_of(&e), ["# Team Sol Time Rtg A  B    C    D", "1 T3   4   2:27 +30 3* 15*  31*  88*-1", "2 T1   3   1:31 +12 4  18-1 39-2 .", "3 T2   1   0:22 -10 .  22   .    ."]);
     assert!(e.footer.unwrap().ends_with(" · Rtg = change for each member"));
@@ -449,7 +456,7 @@ fn fields_of(e: &EmbedData) -> Vec<(&str, &str)> {
 #[test]
 fn team_and_solo_lobby() {
     let e = lobby_of(true);
-    assert_eq!(e.title.as_deref(), Some("🧩 Team mashup lobby · 5/10 players"));
+    assert_eq!(e.title.as_deref(), Some("🧩 Team mashup lobby · 5/10 players (Rated)"));
     assert_eq!(desc(&e), "Host <@1> · expires <t:7200:R>");
     assert_eq!(fields_of(&e), [("Problems", "4 · rated 800-1400"), ("Length", "2h · wrong try +10 min"), ("Tags", "dp, math · without geometry"), ("Team 1", "<@1> <@2>"), ("Team 2", "<@3> <@4>"), ("Team 3", "<@5> · 1 open")]);
     assert!(e.fields.iter().all(|f| f.inline));
@@ -460,7 +467,7 @@ fn team_and_solo_lobby() {
     let e = mashup_embed(&view, &sample(true, false).1).unwrap();
     assert_eq!(fields_of(&e)[4], ("Team 2", "<@3> · 1 open"));
     let e = lobby_of(false);
-    assert_eq!(e.title.as_deref(), Some("🧩 Mashup lobby · 5/10 players"));
+    assert_eq!(e.title.as_deref(), Some("🧩 Mashup lobby · 5/10 players (Rated)"));
     assert_eq!(fields_of(&e)[3..], [("Players", "<@1> <@2> <@3> <@4> <@5>")]);
     assert_eq!(e.footer.as_deref(), Some("No joining after Start"));
 }
@@ -482,17 +489,19 @@ fn special_sample() -> (MashupView, HashMap<String, Problem>) {
 fn escaped_tags_keep_the_grid_fences_and_unrated_has_no_rtg() {
     let (mut view, by_key) = special_sample();
     let e = mashup_embed(&view, &by_key).unwrap();
-    assert!(desc(&e).contains("dp, two\\_pointers · without \\*special · unrated\n"));
+    assert!(desc(&e).contains("dp, two\\_pointers · without \\*special\n"));
     assert_eq!(desc(&e).matches("```").count(), 2);
     assert!(grid_of(&e)[0].starts_with("# Player"));
     assert!(!grid_of(&e)[0].contains("Rtg"));
     assert!(!e.footer.unwrap().contains("Rtg"));
+    assert_eq!(e.title.as_deref(), Some("🏆 Mashup · final (Unrated)"));
     let b = log_board_embed(&view).unwrap();
     assert!(desc(&b).starts_with("```\n# Player"));
     assert!(!b.footer.unwrap().contains("Rtg"));
     view.mashup.status = "lobby".into();
     let lobby = mashup_embed(&view, &by_key).unwrap();
-    assert_eq!(fields_of(&lobby)[2], ("Tags", "dp, two\\_pointers · without \\*special · unrated"));
+    assert_eq!(lobby.title.as_deref(), Some("🧩 Mashup lobby · 5/10 players (Unrated)"));
+    assert_eq!(fields_of(&lobby)[2], ("Tags", "dp, two\\_pointers · without \\*special"));
 }
 
 /// Writes the rendered samples for review: `SAMPLES_OUT=<file> cargo test --test embeds_b write_samples`.

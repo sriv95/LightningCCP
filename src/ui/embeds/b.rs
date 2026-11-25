@@ -533,7 +533,7 @@ fn hours_of(m: &MashupRow) -> String {
     format!("{}h{}", m.duration_seconds / 3600, if m.duration_seconds % 3600 >= 60 { format!(" {}m", m.duration_seconds % 3600 / 60) } else { String::new() })
 }
 
-/// Virtual contest, tags, excluded tags and the unrated flag, in header order.
+/// Virtual contest, tags, excluded tags, in header order.
 fn filters_of(m: &MashupRow) -> Vec<String> {
     let mut v = Vec::new();
     if let Some(c) = m.contest_id.filter(|c| *c != 0) {
@@ -545,10 +545,11 @@ fn filters_of(m: &MashupRow) -> Vec<String> {
     if !m.exclude_tags.is_empty() {
         v.push(format!("without {}", esc(&m.exclude_tags.replace(',', ", "))));
     }
-    if m.rated == 0 {
-        v.push("unrated".into());
-    }
     v
+}
+
+fn rated_label(m: &MashupRow) -> &'static str {
+    if m.rated == 0 { "Unrated" } else { "Rated" }
 }
 
 /// The contest lobby: facts as inline fields, one field per team (or the player list for solo).
@@ -557,7 +558,7 @@ fn contest_lobby(view: &MashupView, players: &str) -> Result<EmbedData> {
     let team = m.team_size != 1;
     let expires = m.created_at.checked_add(MASHUP_LOBBY_TTL_SECONDS).ok_or_else(overflow)?;
     let tags = filters_of(m).join(" · ");
-    let mut e = EmbedData::new(format!("🧩 {} lobby · {players}", if team { "Team mashup" } else { "Mashup" }), Some(BLURPLE))
+    let mut e = EmbedData::new(format!("🧩 {} lobby · {players} ({})", if team { "Team mashup" } else { "Mashup" }, rated_label(m)), Some(BLURPLE))
         .description(format!("Host <@{}> · expires <t:{expires}:R>", m.host_id))
         .field("Problems", format!("{} · rated {}-{}", m.count, m.min_rating, m.max_rating), true)
         .field("Length", format!("{} · {}", hours_of(m), penalty_of(m)), true)
@@ -633,6 +634,7 @@ pub fn mashup_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Res
     let letters = letters(view)?;
     let finished = m.status == "finished";
     let title = format!("{} · {}", if m.team_size == 1 { "🏁 Mashup" } else { "🏁 Team mashup" }, if finished { "final" } else { "live" });
+    let title = format!("{title} ({})", rated_label(m));
     let title = if finished { title.replacen('🏁', "🏆", 1) } else { title };
     let ends = if finished { format!("ended <t:{}:f>", opt(m.ends_at)) } else { format!("ends <t:{}:R>", opt(m.ends_at)) };
     let penalty = penalty_of(m);

@@ -393,7 +393,7 @@ async fn unrated_contest_changes_no_rating() {
     let id = e.lobby(CreateMashup { rated: false, ..cm(1) }).await.mashup.id;
     e.svc.join(id, 2, None).await.unwrap();
     let view = e.svc.start(id, 1).await.unwrap();
-    assert!(mashup_embed(&view, &HashMap::new()).unwrap().description.unwrap().contains("unrated"));
+    assert!(mashup_embed(&view, &HashMap::new()).unwrap().title.unwrap().contains("(Unrated)"));
     let done = e.finish_contest(&view, &[("h2", &[(0, 1100)])]).await;
     assert_eq!(deltas(&done), [(1, None), (2, None)]);
     assert_eq!(e.store.rating(GUILD, 1).await.unwrap(), 800);
