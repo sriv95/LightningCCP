@@ -539,3 +539,48 @@ fn single_rating_prints_one_number() {
     view.mashup.max_rating = 800;
     assert!(desc(&mashup_embed(&view, &by_key).unwrap()).contains("problems rated 800, "));
 }
+
+// ---- the contest solve log line ----
+
+fn solve_line(team: bool, key: &str, user: i64, mutate: impl Fn(&mut MashupView)) -> String {
+    let (mut view, by_key) = sample(team, false);
+    mutate(&mut view);
+    let e = view.log().unwrap().into_iter().find(|e| e.key == key && e.user == user).unwrap();
+    log_message(&view, &e, &by_key).unwrap()
+}
+
+#[test]
+fn solo_first_solve_line() {
+    assert_eq!(
+        solve_line(false, "1900A", 5, |_| {}),
+        "✅ <@5> solved **A** · [1900A](<https://codeforces.com/problemset/problem/1900/A>) · 800 · 3 min in · ⚡ first"
+    );
+}
+
+#[test]
+fn team_line_with_two_wrong_tries() {
+    assert_eq!(
+        solve_line(true, "1902C", 2, |_| {}),
+        "✅ T1 · <@2> solved **C** · [1902C](<https://codeforces.com/problemset/problem/1902/C>) · 1200 · 39 min in · 2 wrong tries"
+    );
+    assert_eq!(
+        solve_line(true, "1901B", 1, |_| {}),
+        "✅ T1 · <@1> solved **B** · [1901B](<https://codeforces.com/problemset/problem/1901/B>) · 1000 · 18 min in · 1 wrong try"
+    );
+}
+
+#[test]
+fn wrong_and_first_together() {
+    assert_eq!(
+        solve_line(false, "1903D", 5, |_| {}),
+        "✅ <@5> solved **D** · [1903D](<https://codeforces.com/problemset/problem/1903/D>) · 1400 · 88 min in · 1 wrong try · ⚡ first"
+    );
+}
+
+#[test]
+fn missing_rating_is_dropped() {
+    assert_eq!(
+        solve_line(false, "1900A", 5, |v| v.problems[0].1 = 0),
+        "✅ <@5> solved **A** · [1900A](<https://codeforces.com/problemset/problem/1900/A>) · 3 min in · ⚡ first"
+    );
+}

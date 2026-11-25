@@ -223,18 +223,26 @@ pub fn log_message(view: &MashupView, entry: &LogEntry, by_key: &HashMap<String,
     let m = &view.mashup;
     let name = link(&entry.key, by_key);
     let who = log_who(view, entry.team, entry.user);
-    let when = stamp(view, entry.at)?;
     if m.mode == "contest" {
         let i = view.problems.iter().position(|(k, _)| *k == entry.key).ok_or_else(|| anyhow!("{} is not in list", entry.key))?;
-        let mut text = format!("{when} {who} solved {}. {name} ({})", letter(i)?, entry.rating);
+        let base = m.started_at.filter(|s| *s != 0).unwrap_or(entry.at);
+        let minutes = entry.at.checked_sub(base).ok_or_else(overflow)?.max(0) / 60;
+        let who = if m.team_size == 1 { format!("<@{}>", entry.user) } else { format!("T{} \u{b7} <@{}>", entry.team, entry.user) };
+        let mut text = format!("\u{2705} {who} solved **{}** \u{b7} {name}", letter(i)?);
+        if entry.rating != 0 {
+            text += &format!(" \u{b7} {}", entry.rating);
+        }
+        text += &format!(" \u{b7} {minutes} min in");
         if entry.wrong != 0 {
-            text += &format!(", {} wrong before", entry.wrong);
+            text += &format!(" \u{b7} {} wrong {}", entry.wrong, if entry.wrong > 1 { "tries" } else { "try" });
         }
         // the log is oldest first, so the first entry of a problem is its first solve
         let log = view.log()?;
         let first = log.iter().find(|e| e.key == entry.key).ok_or_else(|| anyhow!("StopIteration"))?;
-        return Ok(text + if first == entry { " - first solve!" } else { "" });
+        return Ok(text + if first == entry { " \u{b7} \u{26a1} first" } else { "" });
     }
+    let who = log_who(view, entry.team, entry.user);
+    let when = stamp(view, entry.at)?;
     let mut text = format!("{when} {who} claimed {name} ({})", entry.rating);
     let cell = view.cells.iter().find(|c| c.key == entry.key).ok_or_else(|| anyhow!("StopIteration"))?;
     if let Some(new) = view.cells.iter().find(|c| c.cell == cell.cell && c.idx > cell.idx) {
