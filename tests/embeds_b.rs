@@ -524,3 +524,14 @@ fn write_samples() {
     text += &format!("===== TEAM LOBBY =====\n[TITLE] {}\n{}\n{fields}[FOOTER] {}\n", e.title.unwrap(), e.description.unwrap(), e.footer.unwrap());
     std::fs::write(out, text).unwrap();
 }
+
+#[test]
+fn single_rating_prints_one_number() {
+    let (mut view, by_key) = sample(false, false);
+    view.mashup.max_rating = 800;
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert!(desc(&e).contains("\n4 problems 800 · 2h"));
+    view.mashup.status = "lobby".into();
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert!(fields_of(&e).contains(&("Rating", "800")));
+}

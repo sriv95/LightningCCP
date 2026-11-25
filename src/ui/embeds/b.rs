@@ -552,6 +552,11 @@ fn rated_label(m: &MashupRow) -> &'static str {
     if m.rated == 0 { "Unrated" } else { "Rated" }
 }
 
+/// "800" when min == max, else "800-900".
+fn rating_range(m: &MashupRow) -> String {
+    if m.min_rating == m.max_rating { m.min_rating.to_string() } else { format!("{}-{}", m.min_rating, m.max_rating) }
+}
+
 /// The contest lobby: facts as inline fields, one field per team (or the player list for solo).
 fn contest_lobby(view: &MashupView, players: &str) -> Result<EmbedData> {
     let m = &view.mashup;
@@ -561,7 +566,7 @@ fn contest_lobby(view: &MashupView, players: &str) -> Result<EmbedData> {
     let mut e = EmbedData::new(format!("🧩 {} lobby · {players} ({})", if team { "Team mashup" } else { "Mashup" }, rated_label(m)), Some(BLURPLE))
         .description(format!("Host <@{}> · expires <t:{expires}:R>", m.host_id))
         .field("Problems", m.count.to_string(), true)
-        .field("Rating", format!("{}-{}", m.min_rating, m.max_rating), true)
+        .field("Rating", rating_range(m), true)
         .field("Length", format!("{} · {}", hours_of(m), penalty_of(m)), true)
         .field("Tags", if tags.is_empty() { "any".into() } else { tags }, true);
     let mention = |p: &MashupPlayer| format!("<@{}>", p.user_id);
@@ -647,7 +652,7 @@ pub fn mashup_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Res
     let hours = hours_of(m);
     let mut head = vec![
         format!("Host <@{}> · {ends}", m.host_id),
-        format!("{} problems {}-{} · {hours} · {penalty}", m.count, m.min_rating, m.max_rating),
+        format!("{} problems {} · {hours} · {penalty}", m.count, rating_range(m)),
     ];
     if !extra.is_empty() {
         head.push(extra.join(" · "));
