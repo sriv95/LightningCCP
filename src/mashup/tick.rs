@@ -5,10 +5,11 @@ use std::sync::atomic::Ordering::SeqCst;
 
 use anyhow::{Result, anyhow};
 
-use super::service::{MashupService, MashupView};
+use super::service::{MashupService, MashupView, view_in};
 use crate::logic::base::{MASHUP_LOBBY_TTL_SECONDS, MASHUP_MAX_INTERVAL, MASHUP_MIN_INTERVAL, match_deltas};
 use crate::logic::mashup::team_solves;
 use crate::matches::{CfApi, ProblemSource};
+use crate::store::matches::rating_in;
 use crate::store::mashup::{MashupPlayer, MashupRow};
 
 /// A player to read: its staleness (-1 = out of time, read first and without budget), then the contest.
@@ -60,8 +61,17 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
             let step: Result<()> = async {
                 let ended = now >= ends_at(m)? || won.iter().any(|w| w.id == m.id) || self.everyone_done(m).await?;
                 if ended {
-                    let deltas = self.rating_changes(&self.view(m.id, None).await?).await?;
-                    self.store.finish_mashup(m.id, &deltas, Some(now)).await?;
+                    // rated from the board read inside the finishing transaction
+                    let mashup_id = m.id;
+                    let rate = move |tx: &rusqlite::Transaction| -> Result<Vec<(i64, i64)>> {
+                        let view = view_in(tx, mashup_id)?;
+                        let mut ratings: HashMap<i64, i64> = HashMap::new();
+                        for p in &view.players {
+                            ratings.insert(p.user_id, rating_in(tx, view.mashup.guild_id, p.user_id)?);
+                        }
+                        rating_changes(&view, &ratings)
+                    };
+                    self.store.finish_mashup_rated(m.id, Some(now), rate).await?;
                     self.read_at.lock().unwrap().retain(|k, _| k.0 != m.id);
                 }
                 if changed.get(&m.id).is_some_and(|n| *n != 0) || ended {
@@ -77,39 +87,6 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
         Ok(views)
     }
 
-    /// Match rating change per player: every pair of teams (rated at their members' average, a team of one at
-    /// its player's rating) is a duel decided by the standings, as in a custom match. Empty for a single
-    /// entrant or an unrated contest. Pairs are `(user, change)` in player order.
-    pub async fn rating_changes(&self, view: &MashupView) -> Result<Vec<(i64, i64)>> {
-        let ranks = view.standings()?;
-        if ranks.len() < 2 || view.mashup.rated == 0 {
-            return Ok(Vec::new());
-        }
-        let mut ratings: HashMap<i64, i64> = HashMap::new();
-        for p in &view.players {
-            ratings.insert(p.user_id, self.store.rating(view.mashup.guild_id, p.user_id).await?);
-        }
-        let mut members: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
-        for p in &view.players {
-            members.entry(team_of(p)?).or_default().push(ratings[&p.user_id]);
-        }
-        // Python `sum(r) // len(r)` floors; len > 0 so div_euclid is the same
-        let entrant: HashMap<i64, i64> =
-            members.iter().map(|(t, r)| (*t, r.iter().sum::<i64>().div_euclid(r.len() as i64))).collect();
-        let mut groups: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
-        for r in &ranks {
-            groups.entry(r.rank).or_default().push(r.user_id);
-        }
-        let groups: Vec<Vec<i64>> = groups.into_values().collect();
-        let changes: HashMap<i64, i64> = match_deltas(&groups, &entrant, 1.0)?.into_iter().collect();
-        view.players
-            .iter()
-            .map(|p| {
-                let t = team_of(p)?;
-                Ok((p.user_id, *changes.get(&t).ok_or_else(|| anyhow!("no rating change for team {t}"))?))
-            })
-            .collect()
-    }
 
     /// Reads submissions; returns the new solves per contest and how many players of contests still running
     /// are due the next time. A contest out of time (or in `full`) is read in full (its last solves count);
@@ -177,4 +154,35 @@ fn ends_at(m: &MashupRow) -> Result<i64> {
 
 fn team_of(p: &MashupPlayer) -> Result<i64> {
     p.team.ok_or_else(|| anyhow!("player {} has no team", p.user_id))
+}
+
+/// Match rating change per player: every pair of teams (rated at their members' average, a team of one at
+/// its player's rating) is a duel decided by the standings, as in a custom match. Empty for a single
+/// entrant or an unrated contest. Pairs are `(user, change)` in player order. `ratings` holds each player's
+/// current match rating.
+fn rating_changes(view: &MashupView, ratings: &HashMap<i64, i64>) -> Result<Vec<(i64, i64)>> {
+    let ranks = view.standings()?;
+    if ranks.len() < 2 || view.mashup.rated == 0 {
+        return Ok(Vec::new());
+    }
+    let mut members: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for p in &view.players {
+        members.entry(team_of(p)?).or_default().push(ratings[&p.user_id]);
+    }
+    // Python `sum(r) // len(r)` floors; len > 0 so div_euclid is the same
+    let entrant: HashMap<i64, i64> =
+        members.iter().map(|(t, r)| (*t, r.iter().sum::<i64>().div_euclid(r.len() as i64))).collect();
+    let mut groups: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for r in &ranks {
+        groups.entry(r.rank).or_default().push(r.user_id);
+    }
+    let groups: Vec<Vec<i64>> = groups.into_values().collect();
+    let changes: HashMap<i64, i64> = match_deltas(&groups, &entrant, 1.0)?.into_iter().collect();
+    view.players
+        .iter()
+        .map(|p| {
+            let t = team_of(p)?;
+            Ok((p.user_id, *changes.get(&t).ok_or_else(|| anyhow!("no rating change for team {t}"))?))
+        })
+        .collect()
 }

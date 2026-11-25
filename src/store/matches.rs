@@ -153,6 +153,16 @@ const CHANGES: &str = "SELECT guild_id, user_id, handle, delta FROM match_player
                        UNION ALL \
                        SELECT guild_id, user_id, handle, delta FROM mashup_players WHERE delta IS NOT NULL";
 
+/// `Store::rating` on one connection, for transactions that rate from the stored changes.
+pub(crate) fn rating_in(c: &rusqlite::Connection, guild_id: i64, user_id: i64) -> anyhow::Result<i64> {
+    let sum: i64 = c.query_row(
+        &format!("SELECT COALESCE(SUM(delta), 0) FROM ({CHANGES}) WHERE guild_id = ? AND user_id = ?"),
+        (guild_id, user_id),
+        |r| r.get(0),
+    )?;
+    Ok(START_RATING + sum)
+}
+
 // --- matches ---
 impl Store {
     pub async fn create_match(&self, m: NewMatch) -> anyhow::Result<i64> {
@@ -504,16 +514,7 @@ impl Store {
 impl Store {
     /// Match rating: the start rating plus every stored rating change.
     pub async fn rating(&self, guild_id: i64, user_id: i64) -> anyhow::Result<i64> {
-        let sum: i64 = self
-            .run(move |c| {
-                Ok(c.query_row(
-                    &format!("SELECT COALESCE(SUM(delta), 0) FROM ({CHANGES}) WHERE guild_id = ? AND user_id = ?"),
-                    (guild_id, user_id),
-                    |r| r.get(0),
-                )?)
-            })
-            .await?;
-        Ok(START_RATING + sum)
+        self.run(move |c| rating_in(c, guild_id, user_id)).await
     }
 
     /// `(user_id, handle, match rating, games played)`, best rated first. `kind` picks finished matches ("matches"),

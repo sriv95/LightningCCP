@@ -2,7 +2,7 @@
 //! `mashup_excluded` and `mashup_logged`. Port of `src/db/store.py` lines 980-1348.
 use std::collections::HashSet;
 
-use rusqlite::{Row, Transaction, params, params_from_iter};
+use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
 
 use super::base::{Store, is_constraint_violation};
 use crate::errors::BotError;
@@ -155,7 +155,6 @@ fn mashup_row(r: &Row) -> rusqlite::Result<MashupRow> {
 }
 
 fn mashup_status(tx: &Transaction, mashup_id: i64) -> rusqlite::Result<Option<String>> {
-    use rusqlite::OptionalExtension;
     tx.query_row("SELECT status FROM mashups WHERE id = ?", [mashup_id], |r| r.get(0)).optional()
 }
 
@@ -217,14 +216,12 @@ impl Store {
     }
 
     pub async fn get_mashup(&self, mashup_id: i64) -> anyhow::Result<Option<MashupRow>> {
-        use rusqlite::OptionalExtension;
-        self.run(move |c| Ok(c.query_row("SELECT * FROM mashups WHERE id = ?", [mashup_id], mashup_row).optional()?)).await
+        self.run(move |c| get_mashup_in(c, mashup_id)).await
     }
 
     /// The unfinished contest (lobby or running) the user is in, if any.
     pub async fn active_mashup_for(&self, guild_id: i64, user_id: i64) -> anyhow::Result<Option<i64>> {
-        use rusqlite::OptionalExtension;
-        self.run(move |c| {
+            self.run(move |c| {
             Ok(c.query_row(
                 "SELECT mp.mashup_id FROM mashup_players mp JOIN mashups m ON m.id = mp.mashup_id \
                  WHERE mp.guild_id = ? AND mp.user_id = ? AND mp.active = 1 \
@@ -268,28 +265,12 @@ impl Store {
     }
 
     pub async fn mashup_problems(&self, mashup_id: i64) -> anyhow::Result<Vec<(String, i64)>> {
-        self.run(move |c| {
-            let mut stmt = c.prepare("SELECT problem_key, rating FROM mashup_problems WHERE mashup_id = ? ORDER BY idx")?;
-            let rows = stmt.query_map([mashup_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
-        })
-        .await
+        self.run(move |c| mashup_problems_in(c, mashup_id)).await
     }
 
     /// Every problem of the contest in the order it was added.
     pub async fn mashup_cells(&self, mashup_id: i64) -> anyhow::Result<Vec<MashupCell>> {
-        self.run(move |c| {
-            let mut stmt = c.prepare(
-                "SELECT p.idx, p.problem_key, p.rating, p.cell, COALESCE(p.since, m.started_at) AS since \
-                 FROM mashup_problems p JOIN mashups m ON m.id = p.mashup_id \
-                 WHERE p.mashup_id = ? ORDER BY p.idx",
-            )?;
-            let rows = stmt.query_map([mashup_id], |r| {
-                Ok(MashupCell { idx: r.get(0)?, key: r.get(1)?, rating: r.get(2)?, cell: r.get(3)?, since: r.get(4)? })
-            })?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
-        })
-        .await
+        self.run(move |c| mashup_cells_in(c, mashup_id)).await
     }
 
     /// Puts a new problem on a bingo cell of a running contest, only if `after_idx` is still the cell's
@@ -317,24 +298,7 @@ impl Store {
     }
 
     pub async fn mashup_players(&self, mashup_id: i64) -> anyhow::Result<Vec<MashupPlayer>> {
-        self.run(move |c| {
-            let mut stmt = c.prepare(
-                "SELECT user_id, handle, joined_at, team, delta, active FROM mashup_players \
-                 WHERE mashup_id = ? ORDER BY joined_at, rowid",
-            )?;
-            let rows = stmt.query_map([mashup_id], |r| {
-                Ok(MashupPlayer {
-                    user_id: r.get(0)?,
-                    handle: r.get(1)?,
-                    joined_at: r.get(2)?,
-                    team: r.get(3)?,
-                    delta: r.get(4)?,
-                    active: r.get::<_, i64>(5)? != 0,
-                })
-            })?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
-        })
-        .await
+        self.run(move |c| mashup_players_in(c, mashup_id)).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -480,16 +444,19 @@ impl Store {
     }
 
     /// Stores new (solve time, wrong attempts) per problem; the first record of each wins. Returns how many
-    /// were new.
+    /// were new. Nothing is stored unless the contest is still running and the player still in (checked in the
+    /// same transaction), so a read that started before a give-up or the end cannot change the board.
     pub async fn record_mashup_solves(&self, mashup_id: i64, user_id: i64, solves: &[(String, (i64, i64))]) -> anyhow::Result<usize> {
         let solves = solves.to_vec();
         self.tx(move |tx| {
             let mut stmt = tx.prepare(
-                "INSERT OR IGNORE INTO mashup_solves (mashup_id, user_id, problem_key, solved_at, wrong) VALUES (?, ?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO mashup_solves (mashup_id, user_id, problem_key, solved_at, wrong) \
+                 SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM mashups WHERE id = ? AND status = 'active') \
+                 AND EXISTS (SELECT 1 FROM mashup_players WHERE mashup_id = ? AND user_id = ? AND active = 1)",
             )?;
             let mut new = 0;
             for (key, (solved_at, wrong)) in &solves {
-                new += stmt.execute(params![mashup_id, user_id, key, solved_at, wrong])?;
+                new += stmt.execute(params![mashup_id, user_id, key, solved_at, wrong, mashup_id, mashup_id, user_id])?;
             }
             Ok(new)
         })
@@ -499,21 +466,7 @@ impl Store {
     /// User id to (problem key to (solve time, wrong attempts)), users and problems in row order.
     #[allow(clippy::type_complexity)]
     pub async fn mashup_solves(&self, mashup_id: i64) -> anyhow::Result<Vec<(i64, Vec<(String, (i64, i64))>)>> {
-        self.run(move |c| {
-            let mut stmt = c.prepare("SELECT user_id, problem_key, solved_at, wrong FROM mashup_solves WHERE mashup_id = ?")?;
-            let rows = stmt.query_map([mashup_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
-            let mut out: Vec<(i64, Vec<(String, (i64, i64))>)> = Vec::new();
-            for row in rows {
-                let (user, key, solved_at, wrong) = row?;
-                // first-seen order, like the Python dict
-                match out.iter_mut().find(|(u, _)| *u == user) {
-                    Some((_, solved)) => solved.push((key, (solved_at, wrong))),
-                    None => out.push((user, vec![(key, (solved_at, wrong))])),
-                }
-            }
-            Ok(out)
-        })
-        .await
+        self.run(move |c| mashup_solves_in(c, mashup_id)).await
     }
 
     /// Frees a player of a running contest for other activities; they keep their place.
@@ -532,15 +485,29 @@ impl Store {
     /// rating change. False when another request already ended it, so ratings are never applied twice.
     pub async fn finish_mashup(&self, mashup_id: i64, deltas: &[(i64, i64)], now: Option<i64>) -> anyhow::Result<bool> {
         let deltas = deltas.to_vec();
+        self.finish_mashup_rated(mashup_id, now, move |_| Ok(deltas)).await
+    }
+
+    /// `finish_mashup`, with the rating changes computed by `rate` inside the same transaction, from the
+    /// board `rate` reads there. A solve stored by another request cannot slip in between the board read and
+    /// the end, and `record_mashup_solves` stores nothing once the contest is finished.
+    pub async fn finish_mashup_rated<F>(&self, mashup_id: i64, now: Option<i64>, rate: F) -> anyhow::Result<bool>
+    where
+        F: FnOnce(&rusqlite::Transaction) -> anyhow::Result<Vec<(i64, i64)>> + Send + 'static,
+    {
         self.tx(move |tx| {
-            let changed = tx.execute(
-                "UPDATE mashups SET status = 'finished', ends_at = MIN(ends_at, COALESCE(?, ends_at)) \
-                 WHERE id = ? AND status = 'active'",
-                params![now, mashup_id],
-            )?;
-            if changed == 0 {
+            let active: bool = tx
+                .query_row("SELECT status = 'active' FROM mashups WHERE id = ?", [mashup_id], |r| r.get(0))
+                .optional()?
+                .unwrap_or(false);
+            if !active {
                 return Ok(false);
             }
+            let deltas = rate(tx)?;
+            tx.execute(
+                "UPDATE mashups SET status = 'finished', ends_at = MIN(ends_at, COALESCE(?, ends_at)) WHERE id = ?",
+                params![now, mashup_id],
+            )?;
             let mut stmt = tx.prepare("UPDATE mashup_players SET delta = ? WHERE mashup_id = ? AND user_id = ?")?;
             for (user_id, delta) in &deltas {
                 stmt.execute([delta, &mashup_id, user_id])?;
@@ -551,4 +518,62 @@ impl Store {
         })
         .await
     }
+}
+
+// Sync reads on one connection, shared by the async methods and by transactions that need the board
+// (`Store::finish_mashup_rated`).
+pub(crate) fn get_mashup_in(c: &rusqlite::Connection, mashup_id: i64) -> anyhow::Result<Option<MashupRow>> {
+    Ok(c.query_row("SELECT * FROM mashups WHERE id = ?", [mashup_id], mashup_row).optional()?)
+}
+
+pub(crate) fn mashup_problems_in(c: &rusqlite::Connection, mashup_id: i64) -> anyhow::Result<Vec<(String, i64)>> {
+    let mut stmt = c.prepare("SELECT problem_key, rating FROM mashup_problems WHERE mashup_id = ? ORDER BY idx")?;
+    let rows = stmt.query_map([mashup_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn mashup_cells_in(c: &rusqlite::Connection, mashup_id: i64) -> anyhow::Result<Vec<MashupCell>> {
+        let mut stmt = c.prepare(
+            "SELECT p.idx, p.problem_key, p.rating, p.cell, COALESCE(p.since, m.started_at) AS since \
+             FROM mashup_problems p JOIN mashups m ON m.id = p.mashup_id \
+             WHERE p.mashup_id = ? ORDER BY p.idx",
+        )?;
+        let rows = stmt.query_map([mashup_id], |r| {
+            Ok(MashupCell { idx: r.get(0)?, key: r.get(1)?, rating: r.get(2)?, cell: r.get(3)?, since: r.get(4)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn mashup_players_in(c: &rusqlite::Connection, mashup_id: i64) -> anyhow::Result<Vec<MashupPlayer>> {
+        let mut stmt = c.prepare(
+            "SELECT user_id, handle, joined_at, team, delta, active FROM mashup_players \
+             WHERE mashup_id = ? ORDER BY joined_at, rowid",
+        )?;
+        let rows = stmt.query_map([mashup_id], |r| {
+            Ok(MashupPlayer {
+                user_id: r.get(0)?,
+                handle: r.get(1)?,
+                joined_at: r.get(2)?,
+                team: r.get(3)?,
+                delta: r.get(4)?,
+                active: r.get::<_, i64>(5)? != 0,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+#[allow(clippy::type_complexity)]
+pub(crate) fn mashup_solves_in(c: &rusqlite::Connection, mashup_id: i64) -> anyhow::Result<Vec<(i64, Vec<(String, (i64, i64))>)>> {
+        let mut stmt = c.prepare("SELECT user_id, problem_key, solved_at, wrong FROM mashup_solves WHERE mashup_id = ?")?;
+        let rows = stmt.query_map([mashup_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
+        let mut out: Vec<(i64, Vec<(String, (i64, i64))>)> = Vec::new();
+        for row in rows {
+            let (user, key, solved_at, wrong) = row?;
+            // first-seen order, like the Python dict
+            match out.iter_mut().find(|(u, _)| *u == user) {
+                Some((_, solved)) => solved.push((key, (solved_at, wrong))),
+                None => out.push((user, vec![(key, (solved_at, wrong))])),
+            }
+        }
+        Ok(out)
 }

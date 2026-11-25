@@ -787,3 +787,51 @@ async fn claims_are_logged_once_per_bingo_problem() {
     let more = e.svc.claims_to_log(&e.svc.view(mid, None).await.unwrap()).await.unwrap();
     assert_eq!(more.iter().map(|x| x.key.clone()).collect::<Vec<_>>(), [second.key.clone()]);
 }
+
+// ---- regression: a check that already passed its guards must not write after give up or finish ----
+
+#[tokio::test]
+async fn a_solve_read_after_give_up_is_not_stored() {
+    let e = env().await;
+    let view = e.started(1, &[2]).await;
+    let (mid, key) = (view.mashup.id, view.problems[0].0.clone());
+    let (svc, subs) = (e.svc.clone(), e.cf.clone());
+    let hook: Hook = Arc::new(move |_| {
+        let (svc, subs, key) = (svc.clone(), subs.clone(), key.clone());
+        Box::pin(async move {
+            // check has passed its guards and is reading Codeforces: the player gives up, then the solve appears
+            svc.give_up(mid, 2).await.unwrap();
+            let s = Submission { id: 1100, created: 1100, problem_key: key, verdict: Some("OK".into()) };
+            subs.subs.lock().unwrap().entry("h2".into()).or_default().push(s);
+        })
+    });
+    *e.cf.before_status.lock().unwrap() = Some(hook);
+    e.svc.check(mid, 2).await.unwrap();
+    assert!(e.store.mashup_solves(mid).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_solve_read_after_the_contest_finished_changes_neither_board_nor_ratings() {
+    let e = env().await;
+    let view = e.started(1, &[2]).await;
+    let (mid, ends_at, key) = (view.mashup.id, view.mashup.ends_at.unwrap(), view.problems[0].0.clone());
+    let (svc, cf, t) = (e.svc.clone(), e.cf.clone(), e.t.clone());
+    let hook: Hook = Arc::new(move |_| {
+        let (svc, cf, t, key) = (svc.clone(), cf.clone(), t.clone(), key.clone());
+        Box::pin(async move {
+            // check has passed its guards and is reading Codeforces: the tick ends the contest (nobody solved
+            // anything, so the ratings are ties), then the solve appears
+            *cf.before_status.lock().unwrap() = None;
+            t.store(ends_at, SeqCst);
+            svc.tick().await.unwrap();
+            let s = Submission { id: 1100, created: 1100, problem_key: key, verdict: Some("OK".into()) };
+            cf.subs.lock().unwrap().entry("h2".into()).or_default().push(s);
+        })
+    });
+    *e.cf.before_status.lock().unwrap() = Some(hook);
+    e.svc.check(mid, 2).await.unwrap();
+    let done = e.svc.view(mid, None).await.unwrap();
+    assert_eq!(done.mashup.status, "finished");
+    assert!(done.solves.is_empty());
+    assert!(done.players.iter().all(|p| p.delta == Some(0)));
+}

@@ -1,17 +1,19 @@
 // Model of mashup contest solve recording vs finish and give-up.
-// Code at commit 9b4d832. Each store call is one atomic step: the store runs
+// Code at d646cc6 plus fix/mashup-solve-race (stage 1 commit). Each store call is one atomic step: the store runs
 // every call on one connection thread (src/store/base.rs:500-535 run/tx/write).
 // Steps of the service that make several store calls are separate actions here.
 // Cancel is not a writer of an active contest: cancel_mashup only matches
 // status='lobby' (src/store/mashup.rs:409), so it is left out.
 //
-// Switches (true = the guard exists; the real code has all three false):
+// Switches (true = the guard exists; the real code now has all three true):
 //   GuardStatus    record_mashup_solves also requires mashups.status='active'
-//                  (real: none, src/store/mashup.rs:484-498; replace_cell has it, :302)
-//   GuardActive    record_mashup_solves also requires mashup_players.active=1
-//   RateInFinishTx finish_mashup computes the ratings from the board inside
-//                  its own transaction (real: tick computes them from an earlier
-//                  view, src/mashup/tick.rs:60-62, then calls finish_mashup)
+//                  (INSERT..SELECT WHERE EXISTS, src/store/mashup.rs:447-462)
+//   GuardActive    record_mashup_solves also requires mashup_players.active=1 (same statement)
+//   RateInFinishTx finish_mashup_rated computes the ratings from the board read
+//                  inside its own transaction (src/store/mashup.rs:494-522, called by
+//                  src/mashup/tick.rs:64-74 with a closure over view_in). The tickView
+//                  action below is then only a stale read that no longer feeds the ratings.
+// The old code (all three false) is not kept as a variant; see git history (9b4d832).
 module mashup {
   const GuardStatus: bool
   const GuardActive: bool
@@ -147,7 +149,7 @@ module mashup {
 }
 
 // Variants: one instance per switch setting (see SKILL.md).
-module real                  { import mashup(GuardStatus = false, GuardActive = false, RateInFinishTx = false).* }
+module real                  { import mashup(GuardStatus = true,  GuardActive = true,  RateInFinishTx = true).* }
 module fixed                 { import mashup(GuardStatus = true,  GuardActive = true,  RateInFinishTx = true).* }
 module break_no_active_guard { import mashup(GuardStatus = true,  GuardActive = false, RateInFinishTx = true).* }
 module break_no_rate_in_tx   { import mashup(GuardStatus = true,  GuardActive = true,  RateInFinishTx = false).* }

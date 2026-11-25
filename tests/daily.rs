@@ -185,6 +185,8 @@ async fn contest_solve_counts_for_streak() {
         .create_mashup(NewMashup { guild_id: GUILD, channel_id: 5, host_id: 1, host_handle: "h1".into(), min_rating: 800, max_rating: 1500, count: 1, duration_seconds: 7200, penalty_minutes: 0, now: 10, ..Default::default() })
         .await
         .unwrap();
+    // solves are stored only while the contest runs
+    assert!(e.store.start_mashup(mid, &[("1700A".to_string(), 1500)], 20, 7220, &[1], &[]).await.unwrap());
     e.store.record_mashup_solves(mid, 1, &[("1700A".into(), (86400 * 3 + 5, 0))]).await.unwrap();
     assert_eq!(e.store.daily_days(GUILD, 1).await.unwrap(), [3]);
     assert_eq!(e.store.daily_days_by_user(GUILD).await.unwrap(), [(1, vec![3])]);

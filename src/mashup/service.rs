@@ -580,3 +580,14 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
         Ok(())
     }
 }
+
+/// `MashupService::view` on one connection, for a transaction that must rate from the board it holds.
+pub(crate) fn view_in(c: &rusqlite::Connection, mashup_id: i64) -> Result<MashupView> {
+    use crate::store::mashup::{get_mashup_in, mashup_cells_in, mashup_players_in, mashup_problems_in, mashup_solves_in};
+    let mashup = get_mashup_in(c, mashup_id)?.ok_or_else(|| closed("That contest no longer exists."))?;
+    let problems = mashup_problems_in(c, mashup_id)?;
+    let players = mashup_players_in(c, mashup_id)?;
+    let solves = mashup_solves_in(c, mashup_id)?;
+    let cells = if mashup.mode != "contest" { mashup_cells_in(c, mashup_id)? } else { Vec::new() };
+    Ok(MashupView { mashup, problems, players, solves, note: None, cells })
+}
