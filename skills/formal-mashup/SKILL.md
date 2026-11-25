@@ -33,7 +33,7 @@ Fix: `record_mashup_solves` is one INSERT..SELECT that requires status='active' 
 
 ## Coverage record
 
-Sync commit: `d646cc6` plus the fix/mashup-solve-race stage commit (code at d646cc6 was verified before the fix; update to the stage SHA after it lands) (move forward only after confirming `mashup_solves.qnt` still describes the code at the new commit).
+Sync commit: `5a2a62f` (move forward only after confirming `mashup_solves.qnt` still describes the code at the new commit).
 Covered: `MashupService::check`, `give_up`, `refresh` (src/mashup/service.rs:470-545); `Store::record_mashup_solves`, `mark_mashup_gave_up`, `finish_mashup`, `finish_mashup_rated`, `replace_cell` (guard comparison), `cancel_mashup` (src/store/mashup.rs:302, 407, 484-551); `MashupService::tick` finish path (src/mashup/tick.rs:58-66); `run`/`tx`/`write` atomicity (src/store/base.rs:500-535).
 Each action in `mashup_solves.qnt` carries its file:line in a comment.
 
