@@ -271,8 +271,8 @@ fn bingo_embeds() {
     // test_bingo_embeds_and_rematch
     let (view, by_key) = scenario("b_lobby_classic_line");
     let e = mashup_embed(&view, &by_key).unwrap();
-    assert_eq!(e.title.as_deref(), Some("Bingo lobby"));
-    assert!(desc(&e).contains("3x3 classic bingo, the first full line wins"));
+    assert!(e.title.as_deref().unwrap().starts_with("🎯 Bingo lobby · "));
+    assert!(fields_of(&e).contains(&("Mode", "3x3 classic · first full line wins")));
     let (view, by_key) = scenario("b_active_empty");
     let e = mashup_embed(&view, &by_key).unwrap();
     assert_eq!(e.title.as_deref(), Some("🎯 Bingo · live (Rated)"));
@@ -282,7 +282,8 @@ fn bingo_embeds() {
     assert_eq!(e.title.as_deref(), Some("🏆 Bingo · final (Rated)"));
     assert!(e.fields.iter().all(|f| f.name == "Solve log"));
     let (view, by_key) = scenario("b_lobby_replace_tags");
-    assert_eq!(desc(&mashup_embed(&view, &by_key).unwrap()).matches("replace bingo").count(), 1);
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert_eq!(e.fields.iter().filter(|f| f.name == "Mode" && f.value.contains("replace · ") && f.value.contains("take it over")).count(), 1);
     // test_classic_line_win_ends_the_bingo_and_rates_it: the board shows the owner
     let (view, by_key) = scenario("b_full_line_end");
     assert!(grid_of(&mashup_embed(&view, &by_key).unwrap())[1].starts_with("1  h1"));
@@ -560,10 +561,10 @@ fn escaped_tags_keep_the_grid_fences_and_unrated_has_no_rtg() {
     assert_eq!(fields_of(&lobby)[3], ("Tags", "dp, two\\_pointers · without \\*special"));
 }
 
-/// Writes the rendered samples for review: `SAMPLES_OUT=<file> cargo test --test embeds_b write_samples`.
+/// Writes the rendered samples for review: `SAMPLES_OUT=<file> SAMPLES_BINGO_OUT=<file> cargo test --test embeds_b write_samples`.
 #[test]
 fn write_samples() {
-    let Ok(out) = std::env::var("SAMPLES_OUT") else { return };
+    let out = std::env::var("SAMPLES_OUT").unwrap_or_else(|_| "/dev/null".into());
     let mut text = String::new();
     for (label, team, finished) in [("SOLO LIVE", false, false), ("TEAM LIVE", true, false), ("TEAM FINAL", true, true)] {
         let (view, by_key) = sample(team, finished);
@@ -574,6 +575,29 @@ fn write_samples() {
     let (view, by_key) = special_sample();
     for (what, e) in [("embed", mashup_embed(&view, &by_key).unwrap()), ("thread board", log_board_embed(&view).unwrap())] {
         text += &format!("===== SOLO FINAL UNRATED *special 8 problems {what} =====\n[TITLE] {}\n{}\n[FOOTER] {}\n\n", e.title.unwrap(), e.description.unwrap(), e.footer.unwrap_or_default());
+    }
+    let mut b = String::new();
+    let bingo = [("BINGO TEAM LIVE", "b_team_active"), ("BINGO SOLO LIVE", "b_active_replace"), ("BINGO TEAM FINAL", "b_finished_classic")];
+    for (label, name) in bingo {
+        let (view, by_key) = scenario(name);
+        for (what, e) in [("embed", mashup_embed(&view, &by_key).unwrap()), ("thread board", log_board_embed(&view).unwrap())] {
+            b += &format!("===== {label} {what} ({name}) =====\n[TITLE] {}\n{}\n", e.title.unwrap(), e.description.unwrap());
+            b += &e.fields.iter().map(|f| format!("[FIELD {}] {}\n", f.name, f.value)).collect::<String>();
+            b += &format!("[FOOTER] {}\n\n", e.footer.unwrap_or_default());
+        }
+        for entry in view.log().unwrap() {
+            b += &format!("[THREAD {label}] {}\n", log_message(&view, &entry, &by_key).unwrap());
+        }
+        b += "\n";
+    }
+    for name in ["b_lobby_classic_line", "b_lobby_replace_tags"] {
+        let (view, by_key) = scenario(name);
+        let e = mashup_embed(&view, &by_key).unwrap();
+        let fields: String = e.fields.iter().map(|f| format!("[FIELD {}] {}\n", f.name, f.value)).collect();
+        b += &format!("===== BINGO LOBBY ({name}) =====\n[TITLE] {}\n{}\n{fields}[FOOTER] {}\n\n", e.title.unwrap(), e.description.unwrap(), e.footer.unwrap());
+    }
+    if let Ok(path) = std::env::var("SAMPLES_BINGO_OUT") {
+        std::fs::write(path, b).unwrap();
     }
     let e = lobby_of(true);
     let fields: String = e.fields.iter().map(|f| format!("[FIELD {}] {}\n", f.name, f.value)).collect();
@@ -593,7 +617,7 @@ fn single_rating_prints_one_number() {
     let (mut view, by_key) = scenario("b_lobby_classic_line");
     view.mashup.min_rating = 800;
     view.mashup.max_rating = 800;
-    assert!(desc(&mashup_embed(&view, &by_key).unwrap()).contains("problems rated 800, "));
+    assert!(fields_of(&mashup_embed(&view, &by_key).unwrap()).contains(&("Rating", "800")));
 }
 
 // ---- the contest solve log line ----
@@ -639,4 +663,58 @@ fn missing_rating_is_dropped() {
         solve_line(false, "1900A", 5, |v| v.problems[0].1 = 0),
         "✅ <@5> solved **A** · [1900A](<https://codeforces.com/problemset/problem/1900/A>) · 3 min in · ⚡ first"
     );
+}
+
+// ---- the bingo lobby and thread ----
+
+#[test]
+fn bingo_lobby_fields_solo_and_team() {
+    let (view, by_key) = scenario("b_lobby_classic_line");
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert!(e.title.as_deref().unwrap().starts_with("🎯 Bingo lobby · ") && e.title.as_deref().unwrap().ends_with("(Rated)"));
+    let names: Vec<&str> = e.fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(&names[..5], ["Problems", "Rating", "Length", "Mode", "Tags"]);
+    assert!(names[5..].iter().all(|n| *n == "Players") && e.fields.iter().all(|f| f.inline));
+    assert!(desc(&e).starts_with("Host <@") && desc(&e).contains(" · expires <t:") && e.footer.as_deref() == Some("No joining after Start"));
+    let (view, by_key) = scenario("b_lobby_team");
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert!(e.title.as_deref().unwrap().starts_with("🎯 Team bingo lobby · "));
+    assert!(e.fields[5].name.starts_with("Team "));
+    assert!(e.footer.as_deref().unwrap().starts_with("Join asks for a team number (1-"));
+    let (view, by_key) = scenario("b_lobby_replace_tags");
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert!(fields_of(&e)[3].1.contains("replace · ") && fields_of(&e)[3].1.contains("higher to take it over"));
+}
+
+fn claim_lines(name: &str) -> Vec<String> {
+    let (view, by_key) = scenario(name);
+    view.log().unwrap().iter().map(|e| log_message(&view, e, &by_key).unwrap()).collect()
+}
+
+#[test]
+fn classic_claim_line_has_no_follow_up() {
+    let lines = claim_lines("b_team_active");
+    assert_eq!(lines[0], "✅ T1 · <@5> claimed A1 [1000B](<https://codeforces.com/problemset/problem/1000/B>) · 800 · 1 min in");
+    assert!(lines.iter().all(|l| !l.contains("new:")));
+}
+
+#[test]
+fn replace_claim_line_adds_the_new_problem() {
+    let lines = claim_lines("b_active_replace");
+    assert!(lines.iter().all(|l| l.starts_with("✅ <@") && l.contains(" claimed ") && l.contains(" min in")));
+    assert!(lines.iter().any(|l| l.contains(" · new: [") && l.contains("](<https://codeforces.com/problemset/problem/")), "{lines:?}");
+}
+
+#[test]
+fn bingo_thread_board_is_the_grid_standings_and_list() {
+    let (view, _) = scenario("b_team_active");
+    let e = log_board_embed(&view).unwrap();
+    assert_eq!(e.title.as_deref(), Some("Board"));
+    assert!(desc(&e).starts_with("```\n   A      B      C\n1  T1     T2     T2\n"));
+    assert!(desc(&e).contains("**Standings**\n```\n# Team Squares Lines") && desc(&e).contains("**Teams**\n**T2**\n- <@2> · [b](https://codeforces.com/profile/b)"));
+    assert_eq!(desc(&e).split("```").enumerate().filter(|(i, t)| i % 2 == 1 && (t.contains("](") || t.contains("<@"))).count(), 0);
+    assert_eq!(e.footer.as_deref(), Some("T# = team that claimed the square"));
+    let (view, _) = scenario("b_finished_classic");
+    let e = log_board_embed(&view).unwrap();
+    assert!(desc(&e).contains("Squares Lines Rtg") && e.footer.unwrap().contains("Rtg"));
 }

@@ -552,5 +552,5 @@ async fn a_finished_bingo_posts_its_closing_message_once() {
     assert!(!e.svc.final_due(&done).await.unwrap());
     assert_eq!(final_message(&done).unwrap(), "The bingo is over. Winner: <@1>. Ratings changed.");
     let text = log_board_embed(&done).unwrap().description.unwrap();
-    assert!(text.contains("1\\. [1]") && text.contains("rating +"));
+    assert!(text.contains("```\n# Player") && text.contains("Rtg"));
 }

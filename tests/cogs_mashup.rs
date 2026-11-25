@@ -762,7 +762,7 @@ async fn bingo_embeds_and_rematch() {
     let by_key: HashMap<String, Problem> = fifty().into_iter().map(|p| (p.key(), p)).collect();
     let lobby = e.lobby(CreateMashup { duration_seconds: 3600, ..plain_bingo("classic", 3) }).await;
     let em = mashup_embed(&lobby, &HashMap::new()).unwrap();
-    assert!(em.title.as_deref() == Some("Bingo lobby") && em.description.unwrap().contains("3x3 classic bingo, the first full line wins"));
+    assert!(em.title.as_deref().unwrap().starts_with("🎯 Bingo lobby · ") && em.fields.iter().any(|f| f.name == "Mode" && f.value == "3x3 classic · first full line wins"));
     e.svc.join(lobby.mashup.id, 2, None).await.unwrap();
     let view = e.svc.start(lobby.mashup.id, 1).await.unwrap();
     let em = mashup_embed(&view, &by_key).unwrap();
@@ -776,7 +776,8 @@ async fn bingo_embeds_and_rematch() {
     let m = &again.mashup;
     assert_eq!((m.mode.as_str(), m.size, m.win.as_str(), m.count), ("classic", 3, "line", 9));
     let replace = e.lobby(CreateMashup { host_id: 3, duration_seconds: 3600, ..plain_bingo("replace", 4) }).await;
-    assert_eq!(mashup_embed(&replace, &HashMap::new()).unwrap().description.unwrap().matches("replace bingo").count(), 1);
+    let em = mashup_embed(&replace, &HashMap::new()).unwrap();
+    assert_eq!(em.fields.iter().filter(|f| f.name == "Mode" && f.value.starts_with("4x4 replace · ")).count(), 1);
 }
 
 #[test]
@@ -823,9 +824,10 @@ async fn claims_are_logged_to_the_thread_once_and_only_the_newest_shows_the_boar
     assert_eq!(sent.len(), 1);
     assert!(out.events().iter().all(|ev| !matches!(ev, Ev::Cleared { .. })));
     let (text, embed, ping) = &sent[0];
-    assert!(text.starts_with("<t:1010:T> (+0m) <@2> claimed [") && !ping);
-    assert!(text.contains(&format!("({})", first.rating)) && text.contains("New problem there:") && text.contains(&format!("({})", first.rating + 100)));
-    assert!(desc(embed.as_ref().unwrap()).contains("[2]")); // the board shows team 2 holding the square
+    assert!(text.starts_with("✅ <@2> claimed ") && text.contains(&format!(" · {} · ", first.rating)) && !ping);
+    assert!(text.contains(" · new: [") && text.ends_with(&format!(" · {}", first.rating + 100)));
+    assert_eq!(embed.as_ref().unwrap()["title"], "Board");
+    assert!(desc(embed.as_ref().unwrap()).contains(" h2 ")); // the board shows who holds the square
     assert_eq!(e.store.get_mashup(mid).await.unwrap().unwrap().log_board_id, Some(101));
     e.sub("h1", &second.key, 1030);
     e.set_time(1040);
@@ -860,7 +862,7 @@ async fn a_finished_bingo_posts_its_closing_message_once() {
     assert!(sent[2].1.is_none()); // the claims before it carry no board
     assert_eq!(sent[3].0, "The bingo is over. Winner: <@1>. Ratings changed.");
     let board = desc(sent[3].1.as_ref().unwrap());
-    assert!(board.contains("1\\. [1]") && board.contains("rating +"));
+    assert!(board.contains("```\n# Player") && board.contains("Rtg"));
     assert!(out.events().iter().all(|ev| !matches!(ev, Ev::Cleared { .. })));
     assert_eq!(e.store.get_mashup(mid).await.unwrap().unwrap().log_board_id, Some(104));
 }

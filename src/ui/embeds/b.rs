@@ -134,46 +134,6 @@ fn mashup_change(view: &MashupView, rank: &MashupRank) -> Option<i64> {
     view.players.iter().find(|p| p.team == Some(rank.user_id)).and_then(|p| p.delta)
 }
 
-fn setup(view: &MashupView) -> String {
-    let m = &view.mashup;
-    let mut head = if m.mode != "contest" {
-        let win = if m.win == "line" { "the first full line wins" } else { "most lines at the end wins" };
-        let mut h = format!("{0}x{0} {1} bingo, {win}", m.size, m.mode);
-        if m.mode == "replace" {
-            h += &format!(", a claimed square gets a problem {BINGO_REPLACE_STEP} higher to take it over");
-        }
-        h + &format!(", problems rated {}, {} long", rating_range(m), format_hm(m.duration_seconds))
-    } else {
-        let penalty =
-            if m.penalty_minutes != 0 { format!("{} min per wrong attempt", m.penalty_minutes) } else { "no penalty".into() };
-        format!(
-            "{} problems rated {}, {} long, {penalty}",
-            m.count,
-            rating_range(m),
-            format_hm(m.duration_seconds)
-        )
-    };
-    if m.team_size != 1 {
-        head += &format!(", {} teams", m.teams);
-    }
-    if m.team_size > 1 {
-        head += &format!(" of up to {}", m.team_size);
-    }
-    if let Some(c) = m.contest_id.filter(|c| *c != 0) {
-        head += &format!(", virtual contest {c}");
-    }
-    if !m.tags.is_empty() {
-        head += &format!(", tags {}", esc(&m.tags.replace(',', ", ")));
-    }
-    if !m.exclude_tags.is_empty() {
-        head += &format!(", without {}", esc(&m.exclude_tags.replace(',', ", ")));
-    }
-    if m.rated == 0 {
-        head += ", unrated";
-    }
-    head
-}
-
 fn log_who(view: &MashupView, team: i64, user: i64) -> String {
     if view.mashup.team_size == 1 { format!("<@{user}>") } else { format!("Team {team} (<@{user}>)") }
 }
@@ -198,14 +158,6 @@ pub fn give_up_message(view: &MashupView, user: i64) -> Result<String> {
     Ok(format!("{} gave up.", log_who(view, team_of(p)?, user)))
 }
 
-/// The clock time of a solve and how long after the start it came.
-fn stamp(view: &MashupView, at: i64) -> Result<String> {
-    let base = view.mashup.started_at.filter(|s| *s != 0).unwrap_or(at);
-    let minutes = at.checked_sub(base).ok_or_else(overflow)?.max(0) / 60;
-    let elapsed = if minutes < 60 { format!("{minutes}m") } else { format!("{}h{:02}m", minutes / 60, minutes % 60) };
-    Ok(format!("<t:{at}:T> (+{elapsed})"))
-}
-
 fn link(key: &str, by_key: &HashMap<String, Problem>) -> String {
     by_key.get(key).map_or_else(|| key.to_string(), |p| format!("[{key}](<{}>)", p.url()))
 }
@@ -221,9 +173,8 @@ fn letters(view: &MashupView) -> Result<HashMap<&str, char>> {
 /// One solve for the thread log; a replace bingo adds the cell's new problem.
 pub fn log_message(view: &MashupView, entry: &LogEntry, by_key: &HashMap<String, Problem>) -> Result<String> {
     let m = &view.mashup;
-    let name = link(&entry.key, by_key);
-    let who = log_who(view, entry.team, entry.user);
     if m.mode == "contest" {
+        let name = link(&entry.key, by_key);
         let i = view.problems.iter().position(|(k, _)| *k == entry.key).ok_or_else(|| anyhow!("{} is not in list", entry.key))?;
         let base = m.started_at.filter(|s| *s != 0).unwrap_or(entry.at);
         let minutes = entry.at.checked_sub(base).ok_or_else(overflow)?.max(0) / 60;
@@ -241,31 +192,12 @@ pub fn log_message(view: &MashupView, entry: &LogEntry, by_key: &HashMap<String,
         let first = log.iter().find(|e| e.key == entry.key).ok_or_else(|| anyhow!("StopIteration"))?;
         return Ok(text + if first == entry { " \u{b7} \u{26a1} first" } else { "" });
     }
-    let who = log_who(view, entry.team, entry.user);
-    let when = stamp(view, entry.at)?;
-    let mut text = format!("{when} {who} claimed {name} ({})", entry.rating);
+    let mut text = claim_line(view, entry, by_key)?;
     let cell = view.cells.iter().find(|c| c.key == entry.key).ok_or_else(|| anyhow!("StopIteration"))?;
     if let Some(new) = view.cells.iter().find(|c| c.cell == cell.cell && c.idx > cell.idx) {
-        text += &format!(". New problem there: {} ({})", link(&new.key, by_key), new.rating);
+        text += &format!(" · new: {} · {}", link(&new.key, by_key), new.rating);
     }
     Ok(text)
-}
-
-/// The newest claims, newest first, that fit a field: when, problem, team and who solved.
-#[allow(dead_code)] // the thread restyle (stage 2) replaces it
-fn bingo_log(view: &MashupView) -> Result<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut size = 0usize;
-    for e in view.log()?.iter().rev() {
-        let line = format!("{} {} ({}) - {}", stamp(view, e.at)?, e.key, e.rating, log_who(view, e.team, e.user));
-        let n = line.chars().count();
-        if out.len() == 12 || size + n + 1 > 1000 {
-            break;
-        }
-        out.push(line);
-        size += n + 1;
-    }
-    Ok(out.join("\n"))
 }
 
 /// Python `str.rstrip()` strips these (`\x1c`-`\x1f` are whitespace there, not in Rust's `char::is_whitespace`).
@@ -279,46 +211,28 @@ fn row_of<T>(seq: &[T], r: i64, size: i64) -> &[T] {
     &seq[at(r)..at(r + 1)]
 }
 
-/// The board as text: a classic claimed square shows [team] instead of its problem; a replace one shows
-/// its problem and the holder.
-fn bingo_grid(view: &MashupView) -> Result<String> {
-    let m = &view.mashup;
-    let shown: Vec<String> = view
-        .board()?
-        .squares
-        .iter()
-        .map(|(key, _, team)| match (m.mode == "replace", team) {
-            (true, Some(t)) => format!("{key}[{t}]"),
-            (false, Some(t)) => format!("[{t}]"),
-            _ => key.clone(),
-        })
-        .collect();
-    let width = shown.iter().map(|t| t.chars().count()).max().ok_or_else(|| anyhow!("max() arg is an empty sequence"))?;
-    let rows: Vec<String> = (0..m.size)
-        .map(|r| {
-            let cells: Vec<String> =
-                row_of(&shown, r, m.size).iter().map(|t| format!("{t}{}", " ".repeat(width - t.chars().count()))).collect();
-            rstrip(&cells.join("  ")).to_string()
-        })
-        .collect();
-    Ok(rows.join("\n"))
-}
-
 /// The current board (a bingo's grid, a contest's standings) for the newest message of the solve log thread.
 pub fn log_board_embed(view: &MashupView) -> Result<EmbedData> {
-    let text = if view.mashup.mode == "contest" {
+    if view.mashup.mode == "contest" {
         let text = contest_description(view, &[])?;
         let text = text.strip_prefix("**Standings**\n").unwrap_or(&text).to_string(); // the title says it
         let finished = view.mashup.status == "finished";
         return Ok(EmbedData::new("Standings", Some(GOLD)).description(text).footer(legend(finished && view.mashup.rated != 0)));
-    } else {
-        let mut text = format!("```\n{}\n```", bingo_grid(view)?);
-        if view.mashup.status == "finished" {
-            text += &format!("\n{}", bingo_standings_lines(view, false)?.join("\n"));
+    }
+    // the board and the standings, within Discord's limit: drop the profile links first, then rows
+    let build = |linked, rows| Ok::<_, anyhow::Error>(format!("```\n{}\n```\n{}", board_grid(view)?, bingo_standings_block(view, linked, rows)?));
+    let fits = |t: &String| t.chars().count() <= DESCRIPTION_MAX;
+    let mut text = build(true, usize::MAX)?;
+    if !fits(&text) {
+        text = build(false, usize::MAX)?;
+    }
+    for rows in (0..view.standings()?.len()).rev() {
+        if fits(&text) {
+            break;
         }
-        text
-    };
-    Ok(EmbedData { description: Some(text), colour: Some(GOLD), ..EmbedData::default() })
+        text = build(false, rows)?;
+    }
+    Ok(EmbedData::new("Board", Some(GOLD)).description(text).footer(bingo_footer(view)))
 }
 
 /// The closing line of the solve log thread.
@@ -356,21 +270,6 @@ fn handle_of(handle: &str, linked: bool) -> String {
     if linked { profile_link(handle) } else { esc(handle) }
 }
 
-/// An unpaged description built with linked handles; built again with plain ones if it goes over Discord's limit.
-fn fit(build: impl Fn(bool) -> Result<String>) -> Result<String> {
-    let text = build(true)?;
-    if text.chars().count() > DESCRIPTION_MAX { build(false) } else { Ok(text) }
-}
-
-/// A standings row's name: the handle, plus the team's members in a team contest.
-fn who_of(view: &MashupView, r: &MashupRank, linked: bool) -> String {
-    if view.mashup.team_size == 1 {
-        return handle_of(&r.handle, linked);
-    }
-    let members = view.players.iter().filter(|p| p.team == Some(r.user_id)).map(|p| format!("<@{}>", p.user_id)).collect::<Vec<_>>();
-    format!("{} ({})", esc(&r.handle), members.join(", "))
-}
-
 /// " (gave up)" for a solo player of a running contest who left.
 fn gave_up(view: &MashupView, r: &MashupRank) -> Result<&'static str> {
     let m = &view.mashup;
@@ -381,26 +280,6 @@ fn gave_up(view: &MashupView, r: &MashupRank) -> Result<&'static str> {
         }
     }
     Ok("")
-}
-
-fn bingo_standings_lines(view: &MashupView, linked: bool) -> Result<Vec<String>> {
-    let mut lines = Vec::new();
-    for r in view.standings()? {
-        let mut line = format!("{}\\. [{}] {} - {} squares, {} lines", r.rank, r.user_id, who_of(view, &r, linked), r.solved, r.lines);
-        line += gave_up(view, &r)?;
-        if view.mashup.status == "finished"
-            && let Some(change) = mashup_change(view, &r)
-        {
-            line += &format!(", rating {change:+}");
-        }
-        lines.push(line);
-    }
-    Ok(lines)
-}
-
-#[allow(dead_code)]
-fn ends_line(m: &MashupRow) -> String {
-    if m.status == "finished" { format!("Ended <t:{}:f>", opt(m.ends_at)) } else { format!("Ends <t:{}:R>", opt(m.ends_at)) }
 }
 
 /// A board square's column letter and row number: "C2".
@@ -473,11 +352,9 @@ fn bingo_description(view: &MashupView, by_key: &HashMap<String, Problem>) -> Re
     let finished = m.status == "finished";
     let size = usize::try_from(m.size)?;
     let ends = if finished { format!("ended <t:{}:f>", opt(m.ends_at)) } else { format!("ends <t:{}:R>", opt(m.ends_at)) };
-    let win = if m.win == "line" { "first full line wins" } else { "most lines at the end wins" };
-    let replace = if m.mode == "replace" { format!(" · a claimed square gets a problem {BINGO_REPLACE_STEP} higher to take it over") } else { String::new() };
     let mut length = vec![format!("{} problems {}", m.count, rating_range(m)), hours_of(m)];
     length.extend(teams_label(m));
-    let mut head = vec![format!("Host <@{}> · {ends}", m.host_id), format!("{0}x{0} {1} · {win}{replace}", m.size, m.mode), length.join(" · ")];
+    let mut head = vec![format!("Host <@{}> · {ends}", m.host_id), mode_line(m), length.join(" · ")];
     let filters = filters_of(m);
     if !filters.is_empty() {
         head.push(filters.join(" · "));
@@ -532,6 +409,13 @@ fn bingo_description(view: &MashupView, by_key: &HashMap<String, Problem>) -> Re
     build(false, 0, 0)
 }
 
+/// What the board cells mean, plus the rating note of a rated final.
+fn bingo_footer(view: &MashupView) -> String {
+    let m = &view.mashup;
+    let rtg = if m.status == "finished" && m.rated != 0 { " · Rtg = change for each member" } else { "" };
+    format!("{}{rtg}", if m.team_size != 1 { "T# = team that claimed the square" } else { "cells show who claimed the square" })
+}
+
 /// The bingo message: title, board, open problems, standings, newest claim, footer.
 fn bingo_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Result<EmbedData> {
     let m = &view.mashup;
@@ -543,9 +427,7 @@ fn bingo_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Result<E
         if finished { "final" } else { "live" },
         rated_label(m)
     );
-    let rtg = if finished && m.rated != 0 { " · Rtg = change for each member" } else { "" };
-    let footer = format!("{}{rtg}", if m.team_size != 1 { "T# = team that claimed the square" } else { "cells show who claimed the square" });
-    let mut embed = EmbedData::new(title, Some(if finished { GREEN } else { GOLD })).description(bingo_description(view, by_key)?).footer(footer);
+    let mut embed = EmbedData::new(title, Some(if finished { GREEN } else { GOLD })).description(bingo_description(view, by_key)?).footer(bingo_footer(view));
     if let Some(last) = view.log()?.last() {
         embed = embed.field("Solve log", claim_line(view, last, by_key)?, false);
     }
@@ -691,6 +573,13 @@ fn filters_of(m: &MashupRow) -> Vec<String> {
     v
 }
 
+/// "3x3 classic · first full line wins", a replace bingo adds how a claim is taken over.
+fn mode_line(m: &MashupRow) -> String {
+    let win = if m.win == "line" { "first full line wins" } else { "most lines at the end wins" };
+    let replace = if m.mode == "replace" { format!(" · a claimed square gets a problem {BINGO_REPLACE_STEP} higher to take it over") } else { String::new() };
+    format!("{0}x{0} {1} · {win}{replace}", m.size, m.mode)
+}
+
 /// "3 teams of up to 2" in a team contest.
 fn teams_label(m: &MashupRow) -> Option<String> {
     (m.team_size != 1).then(|| format!("{} teams{}", m.teams, if m.team_size > 1 { format!(" of up to {}", m.team_size) } else { String::new() }))
@@ -711,12 +600,23 @@ fn contest_lobby(view: &MashupView, players: &str) -> Result<EmbedData> {
     let team = m.team_size != 1;
     let expires = m.created_at.checked_add(MASHUP_LOBBY_TTL_SECONDS).ok_or_else(overflow)?;
     let tags = filters_of(m).join(" · ");
-    let mut e = EmbedData::new(format!("🧩 {} lobby · {players} ({})", if team { "Team mashup" } else { "Mashup" }, rated_label(m)), Some(BLURPLE))
+    let bingo = m.mode != "contest";
+    let name = match (bingo, team) {
+        (true, true) => "🎯 Team bingo",
+        (true, false) => "🎯 Bingo",
+        (false, true) => "🧩 Team mashup",
+        (false, false) => "🧩 Mashup",
+    };
+    let length = if bingo { hours_of(m) } else { format!("{} · {}", hours_of(m), penalty_of(m)) };
+    let mut e = EmbedData::new(format!("{name} lobby · {players} ({})", rated_label(m)), Some(BLURPLE))
         .description(format!("Host <@{}> · expires <t:{expires}:R>", m.host_id))
         .field("Problems", m.count.to_string(), true)
         .field("Rating", rating_range(m), true)
-        .field("Length", format!("{} · {}", hours_of(m), penalty_of(m)), true)
-        .field("Tags", if tags.is_empty() { "any".into() } else { tags }, true);
+        .field("Length", length, true);
+    if bingo {
+        e = e.field("Mode", mode_line(m), true);
+    }
+    e = e.field("Tags", if tags.is_empty() { "any".into() } else { tags }, true);
     let mention = |p: &MashupPlayer| format!("<@{}>", p.user_id);
     if team {
         for t in (1..=m.teams).filter(|t| view.players.iter().any(|p| p.team == Some(*t))) {
@@ -750,37 +650,8 @@ pub fn mashup_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Res
         let title = if m.mode != "contest" { "Bingo cancelled" } else { "Mashup cancelled" };
         return Ok(EmbedData::new(title, Some(RED)).description(format!("{note}\nHost: <@{}>", m.host_id)));
     }
-    if m.status == "lobby" && m.mode == "contest" {
-        return contest_lobby(view, &players);
-    }
     if m.status == "lobby" {
-        let title = format!("{}{} lobby", if m.team_size != 1 { "Team " } else { "" }, if m.mode != "contest" { "bingo" } else { "mashup" });
-        let expires = m.created_at.checked_add(MASHUP_LOBBY_TTL_SECONDS).ok_or_else(overflow)?;
-        let join = if m.team_size != 1 { format!("Join asks for a team number (1-{}). ", m.teams) } else { String::new() };
-        let description = fit(|linked| {
-            let user = |p: &MashupPlayer| format!("<@{}> ({})", p.user_id, handle_of(&p.handle, linked));
-            let names = if m.team_size != 1 {
-                (1..=m.teams)
-                    .filter(|t| view.players.iter().any(|p| p.team == Some(*t)))
-                    .map(|t| {
-                        let members: Vec<String> = view.players.iter().filter(|p| p.team == Some(t)).map(user).collect();
-                        format!("Team {t}: {}", members.join(", "))
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            } else {
-                view.players.iter().map(user).collect::<Vec<_>>().join("\n")
-            };
-            Ok(format!(
-                "Host: <@{}>\n{}\n{players}:\n{names}\nExpires <t:{expires}:R>. {join}The host presses Start; nobody can join after that.",
-                m.host_id,
-                setup(view)
-            ))
-        })?;
-        // Python `str.capitalize()`: first letter upper, the rest lower; only "Team ..." / "bingo" / "mashup" occur
-        let mut chars = title.chars();
-        let title = chars.next().map(|c| c.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase()).unwrap_or_default();
-        return Ok(EmbedData::new(title, Some(BLURPLE)).description(description));
+        return contest_lobby(view, &players);
     }
     if m.mode != "contest" {
         return bingo_embed(view, by_key);
