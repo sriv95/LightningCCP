@@ -465,6 +465,36 @@ fn team_and_solo_lobby() {
     assert_eq!(e.footer.as_deref(), Some("No joining after Start"));
 }
 
+/// Unrated, finished, exclude `*special`, tags with `_`, eight problems.
+fn special_sample() -> (MashupView, HashMap<String, Problem>) {
+    let (mut view, by_key) = sample(false, true);
+    view.mashup.rated = 0;
+    view.mashup.exclude_tags = "*special".into();
+    view.mashup.tags = "dp,two_pointers".into();
+    for (n, l) in ["E", "F", "G", "H"].iter().enumerate() {
+        view.problems.push((format!("190{}{l}", n + 4), 1500 + 100 * n as i64));
+    }
+    view.mashup.count = 8;
+    (view, by_key)
+}
+
+#[test]
+fn escaped_tags_keep_the_grid_fences_and_unrated_has_no_rtg() {
+    let (mut view, by_key) = special_sample();
+    let e = mashup_embed(&view, &by_key).unwrap();
+    assert!(desc(&e).contains("dp, two\\_pointers · without \\*special · unrated\n"));
+    assert_eq!(desc(&e).matches("```").count(), 2);
+    assert!(grid_of(&e)[0].starts_with("# Player"));
+    assert!(!grid_of(&e)[0].contains("Rtg"));
+    assert!(!e.footer.unwrap().contains("Rtg"));
+    let b = log_board_embed(&view).unwrap();
+    assert!(desc(&b).starts_with("```\n# Player"));
+    assert!(!b.footer.unwrap().contains("Rtg"));
+    view.mashup.status = "lobby".into();
+    let lobby = mashup_embed(&view, &by_key).unwrap();
+    assert_eq!(fields_of(&lobby)[2], ("Tags", "dp, two\\_pointers · without \\*special · unrated"));
+}
+
 /// Writes the rendered samples for review: `SAMPLES_OUT=<file> cargo test --test embeds_b write_samples`.
 #[test]
 fn write_samples() {
@@ -475,6 +505,10 @@ fn write_samples() {
         for (what, e) in [("embed", mashup_embed(&view, &by_key).unwrap()), ("thread board", log_board_embed(&view).unwrap())] {
             text += &format!("===== {label} {what} =====\n[TITLE] {}\n{}\n[FOOTER] {}\n\n", e.title.unwrap(), e.description.unwrap(), e.footer.unwrap_or_default());
         }
+    }
+    let (view, by_key) = special_sample();
+    for (what, e) in [("embed", mashup_embed(&view, &by_key).unwrap()), ("thread board", log_board_embed(&view).unwrap())] {
+        text += &format!("===== SOLO FINAL UNRATED *special 8 problems {what} =====\n[TITLE] {}\n{}\n[FOOTER] {}\n\n", e.title.unwrap(), e.description.unwrap(), e.footer.unwrap_or_default());
     }
     let e = lobby_of(true);
     let fields: String = e.fields.iter().map(|f| format!("[FIELD {}] {}\n", f.name, f.value)).collect();

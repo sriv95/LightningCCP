@@ -164,10 +164,10 @@ fn setup(view: &MashupView) -> String {
         head += &format!(", virtual contest {c}");
     }
     if !m.tags.is_empty() {
-        head += &format!(", tags {}", m.tags.replace(',', ", "));
+        head += &format!(", tags {}", esc(&m.tags.replace(',', ", ")));
     }
     if !m.exclude_tags.is_empty() {
-        head += &format!(", without {}", m.exclude_tags.replace(',', ", "));
+        head += &format!(", without {}", esc(&m.exclude_tags.replace(',', ", ")));
     }
     if m.rated == 0 {
         head += ", unrated";
@@ -302,7 +302,7 @@ pub fn log_board_embed(view: &MashupView) -> Result<EmbedData> {
         let text = contest_description(view, &[])?;
         let text = text.strip_prefix("**Standings**\n").unwrap_or(&text).to_string(); // the title says it
         let finished = view.mashup.status == "finished";
-        return Ok(EmbedData::new("Standings", Some(GOLD)).description(text).footer(legend(finished)));
+        return Ok(EmbedData::new("Standings", Some(GOLD)).description(text).footer(legend(finished && view.mashup.rated != 0)));
     } else {
         let mut text = format!("```\n{}\n```", bingo_grid(view)?);
         if view.mashup.status == "finished" {
@@ -428,8 +428,8 @@ fn bingo_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Result<E
 }
 
 /// The legend under the contest standings.
-fn legend(finished: bool) -> String {
-    let rtg = if finished { " · Rtg = change for each member" } else { "" };
+fn legend(rtg: bool) -> String {
+    let rtg = if rtg { " · Rtg = change for each member" } else { "" };
     format!("Minutes after start · * first solve · -N wrong tries (+10 min each){rtg}")
 }
 
@@ -451,7 +451,8 @@ fn standings_block(view: &MashupView, letters: &HashMap<&str, char>, linked: boo
         view.problems.iter().filter_map(|(k, _)| all.iter().filter_map(|r| r.times.get(k).copied()).min().map(|t| (k.as_str(), t))).collect();
     let ranks = &all[..rows.min(all.len())];
     let mut head: Vec<String> = ["#", if solo { "Player" } else { "Team" }, "Sol", "Time"].map(String::from).into();
-    if finished {
+    let rtg = finished && m.rated != 0;
+    if rtg {
         head.push("Rtg".into());
     }
     head.extend(view.problems.iter().map(|(k, _)| letters[k.as_str()].to_string()));
@@ -469,7 +470,7 @@ fn standings_block(view: &MashupView, letters: &HashMap<&str, char>, linked: boo
             row.push("gave up".into());
         } else {
             row.extend([r.solved.to_string(), format_hm(r.total_seconds)]);
-            if finished {
+            if rtg {
                 row.push(mashup_change(view, r).map_or("-".into(), |c| format!("{c:+}")));
             }
             for (k, _) in &view.problems {
@@ -539,10 +540,10 @@ fn filters_of(m: &MashupRow) -> Vec<String> {
         v.push(format!("virtual contest {c}"));
     }
     if !m.tags.is_empty() {
-        v.push(m.tags.replace(',', ", "));
+        v.push(esc(&m.tags.replace(',', ", ")));
     }
     if !m.exclude_tags.is_empty() {
-        v.push(format!("without {}", m.exclude_tags.replace(',', ", ")));
+        v.push(format!("without {}", esc(&m.exclude_tags.replace(',', ", "))));
     }
     if m.rated == 0 {
         v.push("unrated".into());
@@ -658,5 +659,5 @@ pub fn mashup_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Res
     }
     head.push("".into());
     let description = contest_description(view, &head)?;
-    Ok(EmbedData::new(title, Some(if finished { GREEN } else { GOLD })).description(description).footer(legend(finished)))
+    Ok(EmbedData::new(title, Some(if finished { GREEN } else { GOLD })).description(description).footer(legend(finished && m.rated != 0)))
 }
