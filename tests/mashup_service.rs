@@ -729,7 +729,7 @@ async fn replace_never_picks_a_problem_someone_in_the_lobby_solved() {
     e.sub("h2", &top.key, 1010);
     e.set_time(1020);
     let after = e.svc.check(mid, 2).await.unwrap();
-    let newest = after.cells.iter().filter(|c| c.cell == top.cell).next_back().unwrap();
+    let newest = after.cells.iter().rfind(|c| c.cell == top.cell).unwrap();
     assert_eq!(newest.rating, 1200); // 1100 is all solved, so the next rating up
 }
 
@@ -741,7 +741,7 @@ async fn replace_never_goes_above_max_rating() {
     e.sub("h1", &top.key, 1010);
     e.set_time(1020);
     let after = e.svc.check(view.mashup.id, 1).await.unwrap();
-    let newest = after.cells.iter().filter(|c| c.cell == top.cell).next_back().unwrap();
+    let newest = after.cells.iter().rfind(|c| c.cell == top.cell).unwrap();
     assert!(newest.rating == 1300 && newest.key != top.key); // the cap: the same rating again
 }
 
@@ -785,7 +785,7 @@ async fn claims_are_logged_once_per_bingo_problem() {
     e.set_time(1040);
     e.svc.check(mid, 1).await.unwrap();
     let more = e.svc.claims_to_log(&e.svc.view(mid, None).await.unwrap()).await.unwrap();
-    assert_eq!(more.iter().map(|x| x.key.clone()).collect::<Vec<_>>(), [second.key.clone()]);
+    assert_eq!(more.iter().map(|x| x.key.clone()).collect::<Vec<_>>(), std::slice::from_ref(&second.key));
 }
 
 // ---- regression: a check that already passed its guards must not write after give up or finish ----
