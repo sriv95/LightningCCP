@@ -350,10 +350,10 @@ pub fn match_embed(view: &MatchView) -> anyhow::Result<EmbedData> {
             desc += &format!("\nInvited: <@{i}>");
         }
         if !m.tags.is_empty() {
-            desc += &format!("\nTags: {}", m.tags.replace(',', ", "));
+            desc += &format!("\nTags: {}", esc(&m.tags).replace(',', ", "));
         }
         if !m.exclude_tags.is_empty() {
-            desc += &format!("\nExcluding: {}", m.exclude_tags.replace(',', ", "));
+            desc += &format!("\nExcluding: {}", esc(&m.exclude_tags).replace(',', ", "));
         }
         desc += &format!("\nExpires <t:{}:R>. The host presses Start.", m.created_at + LOBBY_TTL_SECONDS);
         return Ok(EmbedData::new(format!("Match lobby - {}", mode_label(m)?), Some(BLURPLE)).description(desc));

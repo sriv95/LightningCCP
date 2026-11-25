@@ -678,3 +678,13 @@ fn ranklist_shows_saved_rank_with_escaped_dot() {
     assert!(d.starts_with("4651\\. <@1>") && d.contains("\n5894\\. <@2>"), "{d}");
     assert!(p[1].description.clone().unwrap().contains("?\\. <@3>"));
 }
+
+#[test]
+fn lobby_embed_escapes_tag_filters() {
+    let m = base(|m| {
+        m.tags = s("two_pointers");
+        m.exclude_tags = s("*special");
+    });
+    let out = text(&menbed(m, vec![p(10)]));
+    assert!(out.contains("Tags: two\\_pointers") && out.contains("Excluding: \\*special"));
+}
