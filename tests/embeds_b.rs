@@ -450,10 +450,10 @@ fn fields_of(e: &EmbedData) -> Vec<(&str, &str)> {
 fn team_and_solo_lobby() {
     let e = lobby_of(true);
     assert_eq!(e.title.as_deref(), Some("🧩 Team mashup lobby · 5/10 players"));
-    assert_eq!(desc(&e), "Host <@1>");
+    assert_eq!(desc(&e), "Host <@1> · expires <t:7200:R>");
     assert_eq!(fields_of(&e), [("Problems", "4 · rated 800-1400"), ("Length", "2h · wrong try +10 min"), ("Tags", "dp, math · without geometry"), ("Team 1", "<@1> <@2>"), ("Team 2", "<@3> <@4>"), ("Team 3", "<@5> · 1 open")]);
     assert!(e.fields.iter().all(|f| f.inline));
-    assert_eq!(e.footer.as_deref(), Some("Join asks for a team number (1-3) · expires <t:7200:R> · no joining after Start"));
+    assert_eq!(e.footer.as_deref(), Some("Join asks for a team number (1-3) · no joining after Start"));
     let mut view = sample(true, false).0;
     view.mashup.status = "lobby".into();
     view.players.truncate(3);
@@ -462,7 +462,7 @@ fn team_and_solo_lobby() {
     let e = lobby_of(false);
     assert_eq!(e.title.as_deref(), Some("🧩 Mashup lobby · 5/10 players"));
     assert_eq!(fields_of(&e)[3..], [("Players", "<@1> <@2> <@3> <@4> <@5>")]);
-    assert_eq!(e.footer.as_deref(), Some("expires <t:7200:R> · no joining after Start"));
+    assert_eq!(e.footer.as_deref(), Some("No joining after Start"));
 }
 
 /// Writes the rendered samples for review: `SAMPLES_OUT=<file> cargo test --test embeds_b write_samples`.

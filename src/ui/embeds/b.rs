@@ -557,7 +557,7 @@ fn contest_lobby(view: &MashupView, players: &str) -> Result<EmbedData> {
     let expires = m.created_at.checked_add(MASHUP_LOBBY_TTL_SECONDS).ok_or_else(overflow)?;
     let tags = filters_of(m).join(" · ");
     let mut e = EmbedData::new(format!("🧩 {} lobby · {players}", if team { "Team mashup" } else { "Mashup" }), Some(BLURPLE))
-        .description(format!("Host <@{}>", m.host_id))
+        .description(format!("Host <@{}> · expires <t:{expires}:R>", m.host_id))
         .field("Problems", format!("{} · rated {}-{}", m.count, m.min_rating, m.max_rating), true)
         .field("Length", format!("{} · {}", hours_of(m), penalty_of(m)), true)
         .field("Tags", if tags.is_empty() { "any".into() } else { tags }, true);
@@ -582,8 +582,8 @@ fn contest_lobby(view: &MashupView, players: &str) -> Result<EmbedData> {
             e = e.field("Players", value, true);
         }
     }
-    let join = if team { format!("Join asks for a team number (1-{}) · ", m.teams) } else { String::new() };
-    Ok(e.footer(format!("{join}expires <t:{expires}:R> · no joining after Start")))
+    let join = if team { format!("Join asks for a team number (1-{}) · no joining after Start", m.teams) } else { "No joining after Start".into() };
+    Ok(e.footer(join))
 }
 
 pub fn mashup_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Result<EmbedData> {
