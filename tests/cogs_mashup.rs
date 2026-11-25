@@ -517,8 +517,9 @@ async fn embed_lobby_active_cancelled() {
     let by_key: HashMap<String, Problem> = three().into_iter().map(|p| (p.key(), p)).collect();
     let view = e.lobby(CreateMashup { penalty_minutes: 20, ..cm(1) }).await;
     let lobby = serde_json::to_value(CreateEmbed::from(mashup_embed(&view, &by_key).unwrap())).unwrap();
-    assert!(desc(&lobby).contains("3 problems rated 800-1200") && desc(&lobby).contains("20 min per wrong attempt"));
-    assert!(title(&lobby) == "Mashup lobby" && desc(&lobby).contains("<@1> ([h1](https://codeforces.com/profile/h1))"));
+    let fields = lobby["fields"].to_string();
+    assert!(fields.contains("3 · rated 800-1200") && fields.contains("wrong try +20 min"));
+    assert!(title(&lobby).starts_with("🧩 Mashup lobby · 1/") && fields.contains("<@1>"));
     e.svc.start(view.mashup.id, 1).await.unwrap();
     e.sub("h1", "1A", 1160);
     e.set_time(1200);
@@ -538,7 +539,7 @@ async fn embed_lobby_active_cancelled() {
     let ev = out.events();
     assert_eq!(ev[0], Ev::Defer);
     let Ev::Post { embed, row } = &ev[1] else { panic!("{ev:?}") };
-    assert_eq!(title(embed), "Mashup lobby");
+    assert!(title(embed).starts_with("🧩 Mashup lobby · "));
     assert_eq!(buttons(row).len(), 3);
     let m = e.store.get_mashup(3).await.unwrap().unwrap();
     assert_eq!((m.channel_id, m.message_id, m.host_id), (6, Some(222), 4));
@@ -550,8 +551,9 @@ async fn team_contest_embeds_and_refresh_skips_finished_teams() {
     let id = e.lobby(CreateMashup { count: 1, min_rating: 800, max_rating: 800, ..team_cm(1, 2) }).await.mashup.id;
     e.svc.join(id, 2, Some(2)).await.unwrap();
     let text = serde_json::to_value(CreateEmbed::from(mashup_embed(&e.svc.view(id, None).await.unwrap(), &HashMap::new()).unwrap())).unwrap();
-    assert!(desc(&text).contains("Team 1: <@1> ([h1](https://codeforces.com/profile/h1))") && desc(&text).contains("Team 2: <@2> ([h2](https://codeforces.com/profile/h2))"));
-    assert!(desc(&text).contains("Join asks for a team number (1-2)") && desc(&text).contains("2 teams"));
+    let fields = text["fields"].to_string();
+    assert!(fields.contains("<@1> · 4 open") && fields.contains("<@2> · 4 open") && fields.contains("Team 2"));
+    assert!(text["footer"]["text"].as_str().unwrap().starts_with("Join asks for a team number (1-2)"));
     e.svc.join(id, 3, Some(1)).await.unwrap();
     e.svc.start(id, 1).await.unwrap();
     e.sub("h1", "1A", 1100);
@@ -590,7 +592,7 @@ async fn ff_leaves_a_lobby_gives_up_a_running_contest_or_match() {
         out.events().into_iter().filter_map(|ev| if let Ev::Edited { embed, .. } = ev { Some(title(&embed).to_string()) } else { None }).collect::<Vec<_>>()
     };
     assert_eq!(out.events().last(), Some(&Ev::Text("You left the contest lobby.".into())));
-    assert_eq!(edited(&out), ["Mashup lobby"]);
+    assert!(edited(&out).len() == 1 && edited(&out)[0].starts_with("🧩 Mashup lobby · "));
     assert_eq!(e.svc.view(id, None).await.unwrap().players.iter().map(|p| p.user_id).collect::<Vec<_>>(), [1]);
     e.svc.join(id, 3, None).await.unwrap();
     e.svc.start(id, 1).await.unwrap();
@@ -706,7 +708,7 @@ async fn rematch_posts_a_new_lobby_and_leaves_the_result() {
     on_button(&e.svc, &out, Action::Rematch, done.mashup.id).await.unwrap();
     let ev = out.events();
     assert_eq!(ev[0], Ev::Defer);
-    assert!(matches!(&ev[1], Ev::Post { embed, .. } if title(embed) == "Mashup lobby"));
+    assert!(matches!(&ev[1], Ev::Post { embed, .. } if title(embed).starts_with("🧩 Mashup lobby")));
     assert_eq!(ev.len(), 2); // the finished message is not edited
     assert_eq!(e.store.get_mashup(done.mashup.id + 1).await.unwrap().unwrap().message_id, Some(222));
 }

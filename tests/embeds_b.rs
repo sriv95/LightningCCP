@@ -244,8 +244,8 @@ fn contest_embed_lobby_active_cancelled() {
     // test_embed_lobby_active_cancelled
     let (view, by_key) = scenario("c_lobby_solo");
     let e = mashup_embed(&view, &by_key).unwrap();
-    assert_eq!(e.title.as_deref(), Some("Mashup lobby"));
-    assert!(desc(&e).contains("problems rated 800-1200") && desc(&e).contains("20 min per wrong attempt") && desc(&e).contains("<@1000> ([h"));
+    assert!(e.title.as_deref().unwrap().starts_with("🧩 Mashup lobby · "));
+    assert!(fields_of(&e)[0].1.contains("rated 800-1200") && fields_of(&e)[1].1.contains("wrong try +20 min") && fields_of(&e)[3].1.contains("<@1000>"));
     let (view, by_key) = scenario("c_active");
     let text = mashup_embed(&view, &by_key).unwrap().description.unwrap();
     assert!(text.contains("**A** [1A · Name") && text.contains("**C** [3A · Name") && text.contains("· 1200"));
@@ -262,7 +262,8 @@ fn team_contest_embeds() {
     assert_eq!(e.title.as_deref(), Some("🏁 Team mashup · live"));
     assert!(desc(&e).contains("1 T1   2 "));
     let (view, by_key) = scenario("c_lobby_team");
-    assert!(desc(&mashup_embed(&view, &by_key).unwrap()).contains("Team 1: <@1000> ([a](https://codeforces.com/profile/a)), <@3> ([c](https://codeforces.com/profile/c))\nTeam 3: <@2> ([b\\_](https://codeforces.com/profile/b_))\nTeam 4: <@4> ([d](https://codeforces.com/profile/d))\n"));
+    let f = mashup_embed(&view, &by_key).unwrap().fields;
+    assert_eq!([&f[3].name[..], &f[3].value[..], &f[4].name[..], &f[5].name[..]], ["Team 1", "<@1000> <@3> · 1 open", "Team 3", "Team 4"]);
 }
 
 #[test]
@@ -336,11 +337,6 @@ fn plain_and_short(name: &str) {
     let (view, by_key) = fifty_long_handles(name);
     let d = mashup_embed(&view, &by_key).unwrap().description.unwrap();
     assert!(d.chars().count() <= 4096 && !d.contains("codeforces.com/profile") && d.contains(&"a".repeat(22)), "{name}");
-}
-
-#[test]
-fn a_lobby_over_the_limit_falls_back_to_plain_handles() {
-    plain_and_short("c_lobby_solo");
 }
 
 #[test]
@@ -440,6 +436,35 @@ fn grid_over_the_limit_drops_links_then_rows() {
     assert!(d.chars().count() <= 4096 && d.matches("```").count() == 2);
 }
 
+fn lobby_of(team: bool) -> EmbedData {
+    let (mut view, by_key) = sample(team, false);
+    view.mashup.status = "lobby".into();
+    mashup_embed(&view, &by_key).unwrap()
+}
+
+fn fields_of(e: &EmbedData) -> Vec<(&str, &str)> {
+    e.fields.iter().map(|f| (f.name.as_str(), f.value.as_str())).collect()
+}
+
+#[test]
+fn team_and_solo_lobby() {
+    let e = lobby_of(true);
+    assert_eq!(e.title.as_deref(), Some("🧩 Team mashup lobby · 5/10 players"));
+    assert_eq!(desc(&e), "Host <@1>");
+    assert_eq!(fields_of(&e), [("Problems", "4 · rated 800-1400"), ("Length", "2h · wrong try +10 min"), ("Tags", "dp, math · without geometry"), ("Team 1", "<@1> <@2>"), ("Team 2", "<@3> <@4>"), ("Team 3", "<@5> · 1 open")]);
+    assert!(e.fields.iter().all(|f| f.inline));
+    assert_eq!(e.footer.as_deref(), Some("Join asks for a team number (1-3) · expires <t:7200:R> · no joining after Start"));
+    let mut view = sample(true, false).0;
+    view.mashup.status = "lobby".into();
+    view.players.truncate(3);
+    let e = mashup_embed(&view, &sample(true, false).1).unwrap();
+    assert_eq!(fields_of(&e)[4], ("Team 2", "<@3> · 1 open"));
+    let e = lobby_of(false);
+    assert_eq!(e.title.as_deref(), Some("🧩 Mashup lobby · 5/10 players"));
+    assert_eq!(fields_of(&e)[3..], [("Players", "<@1> <@2> <@3> <@4> <@5>")]);
+    assert_eq!(e.footer.as_deref(), Some("expires <t:7200:R> · no joining after Start"));
+}
+
 /// Writes the rendered samples for review: `SAMPLES_OUT=<file> cargo test --test embeds_b write_samples`.
 #[test]
 fn write_samples() {
@@ -451,5 +476,8 @@ fn write_samples() {
             text += &format!("===== {label} {what} =====\n[TITLE] {}\n{}\n[FOOTER] {}\n\n", e.title.unwrap(), e.description.unwrap(), e.footer.unwrap_or_default());
         }
     }
+    let e = lobby_of(true);
+    let fields: String = e.fields.iter().map(|f| format!("[FIELD {}] {}\n", f.name, f.value)).collect();
+    text += &format!("===== TEAM LOBBY =====\n[TITLE] {}\n{}\n{fields}[FOOTER] {}\n", e.title.unwrap(), e.description.unwrap(), e.footer.unwrap());
     std::fs::write(out, text).unwrap();
 }

@@ -521,6 +521,71 @@ fn contest_description(view: &MashupView, head: &[String]) -> Result<String> {
     build(false, 0)
 }
 
+fn penalty_of(m: &MashupRow) -> String {
+    if m.penalty_minutes != 0 { format!("wrong try +{} min", m.penalty_minutes) } else { "no penalty".into() }
+}
+
+fn hours_of(m: &MashupRow) -> String {
+    if m.duration_seconds < 3600 {
+        return format!("{}m", m.duration_seconds / 60);
+    }
+    format!("{}h{}", m.duration_seconds / 3600, if m.duration_seconds % 3600 >= 60 { format!(" {}m", m.duration_seconds % 3600 / 60) } else { String::new() })
+}
+
+/// Virtual contest, tags, excluded tags and the unrated flag, in header order.
+fn filters_of(m: &MashupRow) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Some(c) = m.contest_id.filter(|c| *c != 0) {
+        v.push(format!("virtual contest {c}"));
+    }
+    if !m.tags.is_empty() {
+        v.push(m.tags.replace(',', ", "));
+    }
+    if !m.exclude_tags.is_empty() {
+        v.push(format!("without {}", m.exclude_tags.replace(',', ", ")));
+    }
+    if m.rated == 0 {
+        v.push("unrated".into());
+    }
+    v
+}
+
+/// The contest lobby: facts as inline fields, one field per team (or the player list for solo).
+fn contest_lobby(view: &MashupView, players: &str) -> Result<EmbedData> {
+    let m = &view.mashup;
+    let team = m.team_size != 1;
+    let expires = m.created_at.checked_add(MASHUP_LOBBY_TTL_SECONDS).ok_or_else(overflow)?;
+    let tags = filters_of(m).join(" · ");
+    let mut e = EmbedData::new(format!("🧩 {} lobby · {players}", if team { "Team mashup" } else { "Mashup" }), Some(BLURPLE))
+        .description(format!("Host <@{}>", m.host_id))
+        .field("Problems", format!("{} · rated {}-{}", m.count, m.min_rating, m.max_rating), true)
+        .field("Length", format!("{} · {}", hours_of(m), penalty_of(m)), true)
+        .field("Tags", if tags.is_empty() { "any".into() } else { tags }, true);
+    let mention = |p: &MashupPlayer| format!("<@{}>", p.user_id);
+    if team {
+        for t in (1..=m.teams).filter(|t| view.players.iter().any(|p| p.team == Some(*t))) {
+            let members: Vec<String> = view.players.iter().filter(|p| p.team == Some(t)).map(mention).collect();
+            let open = m.team_size - members.len() as i64;
+            let open = if open > 0 { format!(" · {open} open") } else { String::new() };
+            e = e.field(format!("Team {t}"), members.join(" ") + &open, true);
+        }
+    } else {
+        // a field value holds at most 1024 characters: start a new `Players` field before that
+        let mut value = String::new();
+        for p in &view.players {
+            if !value.is_empty() && value.len() + 1 + mention(p).len() > 1024 {
+                e = e.field("Players", std::mem::take(&mut value), true);
+            }
+            value += &(if value.is_empty() { String::new() } else { " ".into() } + &mention(p));
+        }
+        if !value.is_empty() {
+            e = e.field("Players", value, true);
+        }
+    }
+    let join = if team { format!("Join asks for a team number (1-{}) · ", m.teams) } else { String::new() };
+    Ok(e.footer(format!("{join}expires <t:{expires}:R> · no joining after Start")))
+}
+
 pub fn mashup_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Result<EmbedData> {
     let m = &view.mashup;
     let players = format!("{}/{} players", view.players.len(), m.max_players);
@@ -528,6 +593,9 @@ pub fn mashup_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Res
         let note = view.note.as_deref().filter(|n| !n.is_empty()).unwrap_or("The contest was cancelled.");
         let title = if m.mode != "contest" { "Bingo cancelled" } else { "Mashup cancelled" };
         return Ok(EmbedData::new(title, Some(RED)).description(format!("{note}\nHost: <@{}>", m.host_id)));
+    }
+    if m.status == "lobby" && m.mode == "contest" {
+        return contest_lobby(view, &players);
     }
     if m.status == "lobby" {
         let title = format!("{}{} lobby", if m.team_size != 1 { "Team " } else { "" }, if m.mode != "contest" { "bingo" } else { "mashup" });
@@ -566,25 +634,13 @@ pub fn mashup_embed(view: &MashupView, by_key: &HashMap<String, Problem>) -> Res
     let title = format!("{} · {}", if m.team_size == 1 { "🏁 Mashup" } else { "🏁 Team mashup" }, if finished { "final" } else { "live" });
     let title = if finished { title.replacen('🏁', "🏆", 1) } else { title };
     let ends = if finished { format!("ended <t:{}:f>", opt(m.ends_at)) } else { format!("ends <t:{}:R>", opt(m.ends_at)) };
-    let penalty = if m.penalty_minutes != 0 { format!("wrong try +{} min", m.penalty_minutes) } else { "no penalty".into() };
+    let penalty = penalty_of(m);
     let mut extra = Vec::new();
     if m.team_size != 1 {
         extra.push(format!("{} teams{}", m.teams, if m.team_size > 1 { format!(" of up to {}", m.team_size) } else { String::new() }));
     }
-    if let Some(c) = m.contest_id.filter(|c| *c != 0) {
-        extra.push(format!("virtual contest {c}"));
-    }
-    if !m.tags.is_empty() {
-        extra.push(m.tags.replace(',', ", "));
-    }
-    if !m.exclude_tags.is_empty() {
-        extra.push(format!("without {}", m.exclude_tags.replace(',', ", ")));
-    }
-    if m.rated == 0 {
-        extra.push("unrated".into());
-    }
-    let hours = format!("{}{}{}", m.duration_seconds / 3600, "h", if m.duration_seconds % 3600 >= 60 { format!(" {}m", m.duration_seconds % 3600 / 60) } else { String::new() });
-    let hours = if m.duration_seconds < 3600 { format!("{}m", m.duration_seconds / 60) } else { hours };
+    extra.extend(filters_of(m));
+    let hours = hours_of(m);
     let mut head = vec![
         format!("Host <@{}> · {ends}", m.host_id),
         format!("{} problems {}-{} · {hours} · {penalty}", m.count, m.min_rating, m.max_rating),
