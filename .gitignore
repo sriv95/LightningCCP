@@ -5,4 +5,4 @@ target/
 data/
 bench/fixtures/
 .superpowers/
-skills/formal-mashup/states/
+docs/formal-verification/mashup/states/

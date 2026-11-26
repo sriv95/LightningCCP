@@ -11,7 +11,7 @@ description: Model-checks mashup contest solve recording against finish and give
 
 ## Run (about 5 s per failing variant, about 40 s for `fixed`)
 
-`skills/formal-mashup/run.sh [variant] [--fast]` (macOS arm64, needs node and npm). First run installs, user-local and without sudo, into `~/.cache/lccp-quint`: Quint 0.34.0 from npm, a pinned Temurin JRE 21 (sha256 checked), and Apalache, which `quint verify` downloads into `~/.cache/lccp-quint/home` (about 390 MB in all). `--fast` uses `quint run` (random simulation, no JVM, about 1 s): a failure is real, a pass proves nothing. Without it, `quint verify` (Apalache) checks every behaviour up to 12 steps. Exit 0 = no violation, 1 = invariant violated, 2 = usage or install error. A failing run ends with `trace actions: ...`.
+`docs/formal-verification/mashup/run.sh [variant] [--fast]` (macOS arm64, needs node and npm). First run installs, user-local and without sudo, into `~/.cache/lccp-quint`: Quint 0.34.0 from npm, a pinned Temurin JRE 21 (sha256 checked), and Apalache, which `quint verify` downloads into `~/.cache/lccp-quint/home` (about 390 MB in all). `--fast` uses `quint run` (random simulation, no JVM, about 1 s): a failure is real, a pass proves nothing. Without it, `quint verify` (Apalache) checks every behaviour up to 12 steps. Exit 0 = no violation, 1 = invariant violated, 2 = usage or install error. A failing run ends with `trace actions: ...`.
 
 | variant | guards in model | expected | trace actions |
 |---|---|---|---|
