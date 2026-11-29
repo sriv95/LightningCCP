@@ -333,3 +333,26 @@ async fn an_active_match_player_cannot_host_or_join() {
     assert_eq!(st.mashup_players(1).await.unwrap().len(), 1);
     st.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn auto_start_claim_is_atomic_and_once() {
+    let dir = TempDir::new();
+    let st = store(&dir).await;
+    let a = st.create_mashup(NewMashup { auto_start_at: Some(500), ..new(100, 1) }).await.unwrap();
+    let plain = st.create_mashup(new(101, 1)).await.unwrap();
+    assert_eq!(st.pending_auto_starts().await.unwrap(), vec![(a, 500)]);
+    assert!(st.due_auto_starts(499).await.unwrap().is_empty());
+    assert!(!st.claim_auto_start(a, 499).await.unwrap());
+    assert_eq!(st.due_auto_starts(500).await.unwrap(), vec![a]);
+    assert!(!st.claim_auto_start(plain, 10_000).await.unwrap()); // never scheduled
+    assert!(st.claim_auto_start(a, 500).await.unwrap());
+    assert!(!st.claim_auto_start(a, 500).await.unwrap()); // second claim loses
+    assert!(st.pending_auto_starts().await.unwrap().is_empty());
+    assert_eq!(st.lobby_deadlines().await.unwrap().get(&a), Some(&500));
+    // a cancelled lobby cannot be claimed
+    let b = st.create_mashup(NewMashup { auto_start_at: Some(600), ..new(102, 1) }).await.unwrap();
+    assert!(st.cancel_mashup(b).await.unwrap());
+    assert!(!st.claim_auto_start(b, 600).await.unwrap());
+    assert!(st.pending_auto_starts().await.unwrap().is_empty());
+    st.close().await.unwrap();
+}

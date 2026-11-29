@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering::SeqCst;
 
 use anyhow::{Result, anyhow};
 
-use super::service::{MashupService, MashupView, view_in};
+use super::service::{AutoStart, MashupService, MashupView, view_in};
 use crate::logic::base::{MASHUP_LOBBY_TTL_SECONDS, MASHUP_MAX_INTERVAL, MASHUP_MIN_INTERVAL, match_deltas};
 use crate::logic::mashup::team_solves;
 use crate::matches::{CfApi, ProblemSource};
@@ -24,12 +24,22 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
         let now = self.now();
         let mut views = Vec::new();
         let mut running: Vec<MashupRow> = Vec::new();
+        // Due auto starts first, so a lobby past its deadline starts instead of expiring.
+        for id in self.store.due_auto_starts(now).await? {
+            match self.auto_start(id).await {
+                Ok(AutoStart::Started(v)) | Ok(AutoStart::Failed { view: v, .. }) => views.push(v),
+                Ok(AutoStart::Skipped) => {}
+                Err(e) => tracing::error!("Could not auto start mashup {id}: {e:#}"),
+            }
+        }
+        let deadlines = self.store.lobby_deadlines().await?;
         for m in self.store.mashups_in(&["lobby", "active"]).await? {
             let id = m.id;
             let step: Result<()> = async {
                 if m.status == "active" {
                     running.push(m);
-                } else if now - m.created_at >= MASHUP_LOBBY_TTL_SECONDS && self.store.cancel_mashup(m.id).await? {
+                } else if now - deadlines.get(&m.id).map_or(m.created_at, |d| m.created_at.max(*d)) >= MASHUP_LOBBY_TTL_SECONDS
+                    && self.store.cancel_mashup(m.id).await? {
                     views.push(self.view(m.id, Some("The lobby expired.".into())).await?);
                 }
                 Ok(())

@@ -3,9 +3,9 @@
 //! live in `matches.rs` and `mashup.rs` as further `impl Store` blocks and reach the connection through
 //! [`Store::run`] and [`Store::tx`].
 
-/// The 25 schema scripts, copied verbatim from `src/db/store.py` `MIGRATIONS` (whitespace is part of `sqlite_master.sql`).
+/// The 26 schema scripts (the first 25 copied verbatim from `src/db/store.py` `MIGRATIONS` (whitespace is part of `sqlite_master.sql`).
 /// Append only; never edit an old one.
-pub static MIGRATIONS: [&str; 25] = [
+pub static MIGRATIONS: [&str; 26] = [
     r#"
     CREATE TABLE user_handle (
         guild_id INTEGER NOT NULL,
@@ -350,6 +350,11 @@ pub static MIGRATIONS: [&str; 25] = [
         ratings_found INTEGER NOT NULL DEFAULT 0,
         last_rating_sweep_at INTEGER
     );
+    "#,
+    // Lobby auto start: the deadline (unix seconds, NULL = none) and, once it was claimed, when it was due.
+    r#"
+    ALTER TABLE mashups ADD COLUMN auto_start_at INTEGER;
+    ALTER TABLE mashups ADD COLUMN auto_start_tried_at INTEGER;
     "#,
 ];
 

@@ -87,6 +87,8 @@ pub struct NewMashup {
     pub mode: String,
     pub size: i64,
     pub win: String,
+    /// Unix seconds at which the lobby starts by itself; `None` = never.
+    pub auto_start_at: Option<i64>,
 }
 
 impl Default for NewMashup {
@@ -113,6 +115,7 @@ impl Default for NewMashup {
             mode: "contest".into(),
             size: 0,
             win: "line".into(),
+            auto_start_at: None,
         }
     }
 }
@@ -180,8 +183,8 @@ impl Store {
             tx.execute(
                 "INSERT INTO mashups (guild_id, channel_id, host_id, min_rating, max_rating, \
                  count, duration_seconds, penalty_minutes, status, created_at, teams, \
-                 max_players, rated, team_size, tags, exclude_tags, contest_id, mode, size, win) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'lobby', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 max_players, rated, team_size, tags, exclude_tags, contest_id, mode, size, win, auto_start_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'lobby', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
                     m.guild_id,
                     m.channel_id,
@@ -201,7 +204,8 @@ impl Store {
                     m.contest_id,
                     m.mode,
                     m.size,
-                    m.win
+                    m.win,
+                    m.auto_start_at
                 ],
             )?;
             let mashup_id = tx.last_insert_rowid();
@@ -375,6 +379,57 @@ impl Store {
             }
             tx.execute("UPDATE mashup_players SET active = 0 WHERE mashup_id = ?", [mashup_id])?;
             Ok(true)
+        })
+        .await
+    }
+
+    /// Claims a due auto start: only a lobby whose deadline has passed, and only once (the deadline is cleared
+    /// and kept in `auto_start_tried_at`). True means the caller now owns the one attempt.
+    pub async fn claim_auto_start(&self, mashup_id: i64, now: i64) -> anyhow::Result<bool> {
+        Ok(self
+            .write(
+                "UPDATE mashups SET auto_start_tried_at = auto_start_at, auto_start_at = NULL \
+                 WHERE id = ? AND status = 'lobby' AND auto_start_at IS NOT NULL AND auto_start_at <= ?",
+                (mashup_id, now),
+            )
+            .await?
+            > 0)
+    }
+
+    /// Lobbies whose auto start deadline is at or before `now`, oldest deadline first.
+    pub async fn due_auto_starts(&self, now: i64) -> anyhow::Result<Vec<i64>> {
+        self.run(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT id FROM mashups WHERE status = 'lobby' AND auto_start_at IS NOT NULL AND auto_start_at <= ? \
+                 ORDER BY auto_start_at, id",
+            )?;
+            let rows = stmt.query_map([now], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
+    /// `(id, auto_start_at)` of every lobby with a deadline still pending, for rescheduling after a restart.
+    pub async fn pending_auto_starts(&self) -> anyhow::Result<Vec<(i64, i64)>> {
+        self.run(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT id, auto_start_at FROM mashups WHERE status = 'lobby' AND auto_start_at IS NOT NULL ORDER BY auto_start_at, id",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
+    /// Lobbies that were ever scheduled: id to the deadline (pending or already claimed). The lobby TTL counts from it.
+    pub async fn lobby_deadlines(&self) -> anyhow::Result<std::collections::HashMap<i64, i64>> {
+        self.run(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT id, COALESCE(auto_start_at, auto_start_tried_at) FROM mashups \
+                 WHERE status = 'lobby' AND COALESCE(auto_start_at, auto_start_tried_at) IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
         .await
     }

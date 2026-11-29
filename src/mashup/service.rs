@@ -46,6 +46,8 @@ pub struct CreateMashup {
     pub mode: String,
     pub size: i64,
     pub win: String,
+    /// Minutes from now until the lobby starts by itself (1..=1440); `None` = the host starts it.
+    pub start_in: Option<i64>,
 }
 
 impl Default for CreateMashup {
@@ -68,9 +70,24 @@ impl Default for CreateMashup {
             mode: "contest".into(),
             size: 0,
             win: "line".into(),
+            start_in: None,
         }
     }
 }
+
+/// Result of [`MashupService::auto_start`]. `Failed` carries the error the manual Start gives and the lobby
+/// view (still a lobby) with that error as its note.
+pub enum AutoStart {
+    Started(MashupView),
+    /// No longer a lobby, or no deadline due (already claimed, cleared, or not reached).
+    Skipped,
+    Failed { view: MashupView, error: anyhow::Error },
+}
+
+/// Longest auto start delay, in minutes.
+pub const MASHUP_MAX_START_IN: i64 = 1440;
+
+const PLAYERS_CHANGED: &str = "The players changed while starting. Press Start again.";
 
 pub struct MashupService<C, P> {
     pub(crate) store: Arc<Store>,
@@ -290,7 +307,13 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
         if c.duration_seconds <= 0 {
             return Err(plain("The contest must last at least one minute."));
         }
+        if let Some(m) = c.start_in
+            && !(1..=MASHUP_MAX_START_IN).contains(&m)
+        {
+            return Err(plain(format!("start_in must be from 1 to {MASHUP_MAX_START_IN} minutes.")));
+        }
         let host_handle = self.handle(c.guild_id, c.host_id).await?;
+        let auto_start_at = c.start_in.map(|m| self.now() + m * 60);
         let mashup_id = self
             .store
             .create_mashup(NewMashup {
@@ -316,6 +339,7 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
                 mode: c.mode,
                 size: c.size,
                 win: c.win,
+                auto_start_at,
             })
             .await?;
         self.view(mashup_id, None).await
@@ -348,6 +372,7 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
             mode: m.mode,
             size: m.size,
             win: m.win,
+            start_in: None,
         })
         .await
     }
@@ -406,6 +431,39 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
         if user_id != m.host_id {
             return Err(plain("Only the host can start the contest."));
         }
+        self.start_lobby(m).await
+    }
+
+    /// Starts a lobby whose deadline is due, as the host pressing Start would (same checks and errors, minus
+    /// the host check). The deadline is claimed first, so this runs at most once per lobby; a timer and the
+    /// tick cannot both start it, and a manual start or a cancel makes it a no-op. A failed attempt is not
+    /// repeated and leaves the lobby open, except the "players changed" race, retried once.
+    pub async fn auto_start(&self, mashup_id: i64) -> Result<AutoStart> {
+        if !self.store.claim_auto_start(mashup_id, self.now()).await? {
+            return Ok(AutoStart::Skipped);
+        }
+        let mut result = self.start_lobby(self.mashup(mashup_id).await?).await;
+        if matches!(&result, Err(e) if matches!(e.downcast_ref::<BotError>(), Some(BotError::Plain(t)) if t == PLAYERS_CHANGED)) {
+            result = self.start_lobby(self.mashup(mashup_id).await?).await;
+        }
+        match result {
+            Ok(mut view) => {
+                view.note = Some("The lobby started automatically.".into());
+                Ok(AutoStart::Started(view))
+            }
+            Err(error) => {
+                if self.mashup(mashup_id).await?.status != "lobby" {
+                    return Ok(AutoStart::Skipped); // closed by someone else meanwhile
+                }
+                let view = self.view(mashup_id, Some(format!("The lobby could not start automatically: {error}"))).await?;
+                Ok(AutoStart::Failed { view, error })
+            }
+        }
+    }
+
+    /// The start core shared by the host's Start and the auto start.
+    async fn start_lobby(&self, m: MashupRow) -> Result<MashupView> {
+        let mashup_id = m.id;
         if m.status != "lobby" {
             return Err(bot(BotError::match_closed()));
         }
@@ -454,7 +512,7 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
         let ids: Vec<i64> = players.iter().map(|p| p.user_id).collect();
         if !self.store.start_mashup(mashup_id, &problems, now, now + m.duration_seconds, &ids, &excluded).await? {
             if self.mashup(mashup_id).await?.status == "lobby" {
-                return Err(plain("The players changed while starting. Press Start again."));
+                return Err(plain(PLAYERS_CHANGED));
             }
             return Err(bot(BotError::match_closed()));
         }

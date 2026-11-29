@@ -65,7 +65,7 @@ async fn migrations_idempotent_on_reconnect() {
     let s2 = Store::connect(&path).await.unwrap();
     assert_eq!(s2.get_handle(1, 2).await.unwrap().unwrap().handle, "Tourist");
     s2.close().await.unwrap();
-    assert_eq!(query::<i64>(&path, "PRAGMA user_version"), vec![25]);
+    assert_eq!(query::<i64>(&path, "PRAGMA user_version"), vec![26]);
 }
 
 #[tokio::test]

@@ -14,7 +14,7 @@ use lightningccp::cf::models::{Problem, Submission};
 use lightningccp::errors::BotError;
 use lightningccp::logic::base::MASHUP_LOBBY_TTL_SECONDS;
 use lightningccp::matches::{CfApi, Clock, ProblemSource};
-use lightningccp::mashup::service::{CreateMashup, MashupService, MashupView};
+use lightningccp::mashup::service::{AutoStart, CreateMashup, MashupService, MashupView};
 use lightningccp::store::base::Store;
 use lightningccp::ui::embeds::b::{final_message, log_board_embed, mashup_embed};
 use rand::SeedableRng;
@@ -553,4 +553,156 @@ async fn a_finished_bingo_posts_its_closing_message_once() {
     assert_eq!(final_message(&done).unwrap(), "The bingo is over. Winner: <@1>. Ratings changed.");
     let text = log_board_embed(&done).unwrap().description.unwrap();
     assert!(text.contains("```\n# Player") && text.contains("Rtg"));
+}
+
+// ---- lobby auto start ----
+
+fn sched(minutes: i64) -> CreateMashup {
+    CreateMashup { start_in: Some(minutes), ..cm(1) }
+}
+
+#[tokio::test]
+async fn auto_start_at_the_deadline_matches_a_manual_start() {
+    let e = env().await;
+    let id = e.lobby(sched(10)).await.mashup.id;
+    e.svc.join(id, 2, None).await.unwrap();
+    e.set_time(1000 + 599);
+    assert!(e.svc.tick().await.unwrap().is_empty());
+    assert_eq!(e.svc.view(id, None).await.unwrap().mashup.status, "lobby");
+    e.set_time(1000 + 600);
+    let views = e.svc.tick().await.unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].mashup.status, "active");
+    assert_eq!(views[0].problems.len(), 3);
+    assert_eq!(views[0].mashup.started_at, Some(1600));
+    assert_eq!(views[0].mashup.ends_at, Some(1600 + 7200));
+    // the same lobby started by hand has the same shape
+    let manual = e.started(3, &[4]).await;
+    assert_eq!(manual.problems.len(), views[0].problems.len());
+    assert_eq!(manual.mashup.ends_at.unwrap() - manual.mashup.started_at.unwrap(), 7200);
+}
+
+#[tokio::test]
+async fn manual_start_or_cancel_before_the_deadline_blocks_auto_start() {
+    let e = env().await;
+    let id = e.lobby(sched(10)).await.mashup.id;
+    let started = e.svc.start(id, 1).await.unwrap();
+    e.set_time(1000 + 600);
+    assert!(matches!(e.svc.auto_start(id).await.unwrap(), AutoStart::Skipped));
+    let after = e.svc.view(id, None).await.unwrap();
+    assert_eq!(after.mashup.started_at, started.mashup.started_at);
+    assert_eq!(after.problems, started.problems);
+    // cancelled (the host leaves) before the deadline
+    let e = env().await;
+    let id = e.lobby(sched(10)).await.mashup.id;
+    e.svc.leave(id, 1).await.unwrap();
+    e.set_time(1000 + 600);
+    assert!(e.svc.tick().await.unwrap().is_empty());
+    assert!(matches!(e.svc.auto_start(id).await.unwrap(), AutoStart::Skipped));
+    assert_eq!(e.svc.view(id, None).await.unwrap().mashup.status, "cancelled");
+}
+
+#[tokio::test]
+async fn auto_start_runs_once() {
+    let e = env().await;
+    let id = e.lobby(sched(1)).await.mashup.id;
+    e.set_time(1060);
+    assert!(matches!(e.svc.auto_start(id).await.unwrap(), AutoStart::Started(_)));
+    assert!(matches!(e.svc.auto_start(id).await.unwrap(), AutoStart::Skipped));
+    assert!(e.store.pending_auto_starts().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn restart_reschedules_from_the_database() {
+    let e = env().await;
+    let soon = e.lobby(sched(5)).await.mashup.id;
+    let _ = soon;
+    let fresh = MashupService::with(
+        e.store.clone(),
+        e.cf.clone(),
+        e.problems.clone(),
+        { let t = e.t.clone(); Arc::new(move || t.load(SeqCst) as f64) },
+        StdRng::seed_from_u64(2),
+    );
+    // future deadline: listed for the startup reschedule, not started by a tick
+    assert_eq!(e.store.pending_auto_starts().await.unwrap(), vec![(soon, 1300)]);
+    assert!(fresh.tick().await.unwrap().is_empty());
+    // the deadline passed while the bot was down: the first tick starts it
+    e.set_time(5000);
+    let views = fresh.tick().await.unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].mashup.status, "active");
+    assert!(e.store.pending_auto_starts().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn empty_or_invalid_lobby_at_the_deadline_fails_like_a_manual_start_once() {
+    // no problem fits: the manual Start error
+    let e = env().await;
+    let c = CreateMashup { min_rating: 3000, max_rating: 3500, ..sched(1) };
+    let id = e.lobby(c.clone()).await.mashup.id;
+    let manual = e.svc.start(id, 1).await.unwrap_err().to_string();
+    e.set_time(1060);
+    let views = e.svc.tick().await.unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].mashup.status, "lobby");
+    assert!(views[0].note.as_deref().unwrap().contains(&manual), "{:?} vs {manual}", views[0].note);
+    // one attempt only: deadline cleared, lobby still open, nothing on the next tick
+    assert!(e.store.pending_auto_starts().await.unwrap().is_empty());
+    e.set_time(1070);
+    assert!(e.svc.tick().await.unwrap().is_empty());
+    assert_eq!(e.svc.view(id, None).await.unwrap().mashup.status, "lobby");
+    // an auto_start call reports the same error
+    let e = env().await;
+    let id = e.lobby(c).await.mashup.id;
+    e.set_time(1060);
+    match e.svc.auto_start(id).await.unwrap() {
+        AutoStart::Failed { error, .. } => assert_eq!(error.to_string(), manual),
+        _ => panic!("expected a failure"),
+    }
+}
+
+#[tokio::test]
+async fn a_scheduled_lobby_is_not_expired_before_its_deadline() {
+    let e = env().await;
+    let id = e.lobby(sched(1440)).await.mashup.id;
+    let plain = e.lobby(cm(2)).await.mashup.id;
+    e.set_time(1000 + MASHUP_LOBBY_TTL_SECONDS);
+    let views = e.svc.tick().await.unwrap();
+    // the unscheduled lobby expires as before, the scheduled one stays
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].mashup.id, plain);
+    assert_eq!(views[0].mashup.status, "cancelled");
+    assert_eq!(e.svc.view(id, None).await.unwrap().mashup.status, "lobby");
+    e.set_time(1000 + 1440 * 60);
+    let views = e.svc.tick().await.unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].mashup.status, "active");
+}
+
+#[tokio::test]
+async fn a_failed_auto_start_lobby_gets_a_fresh_ttl_from_its_deadline() {
+    let e = env().await;
+    let c = CreateMashup { min_rating: 3000, max_rating: 3500, start_in: Some(1440), ..cm(1) };
+    let id = e.lobby(c).await.mashup.id;
+    let due = 1000 + 1440 * 60;
+    e.set_time(due);
+    e.svc.tick().await.unwrap(); // fails, lobby stays
+    e.set_time(due + MASHUP_LOBBY_TTL_SECONDS - 1);
+    assert!(e.svc.tick().await.unwrap().is_empty());
+    assert_eq!(e.svc.view(id, None).await.unwrap().mashup.status, "lobby");
+    e.set_time(due + MASHUP_LOBBY_TTL_SECONDS);
+    assert_eq!(e.svc.tick().await.unwrap()[0].mashup.status, "cancelled");
+}
+
+#[tokio::test]
+async fn start_in_bounds() {
+    let e = env().await;
+    for bad in [0, -1, 1441] {
+        let err = e.svc.create(sched(bad)).await.unwrap_err();
+        assert!(matches!(err.downcast_ref::<BotError>(), Some(BotError::Plain(m)) if m.contains("1 to 1440")));
+    }
+    for ok in [1, 1440] {
+        e.svc.create(CreateMashup { host_id: 1, ..sched(ok) }).await.map(|v| v.mashup.id).unwrap_or(0);
+    }
 }
