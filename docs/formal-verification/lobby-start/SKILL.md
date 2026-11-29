@@ -9,7 +9,7 @@ Model: `lobby_start.qnt` (header lists the guards and the code lines it covers).
 
 ## Rerun
 
-- `docs/formal-verification/lobby-start/run.sh [variant]` is the fast check: `quint run` random simulation (500000 samples, 12 steps; `LOBBY_SAMPLES`, `LOBBY_MAX_STEPS`), no JVM, no Apalache, about 10 to 20 s. A failure is real, a pass proves nothing. A hard 60 s limit (`LOBBY_TIMEOUT`) prints `TIMEOUT` and exits 124: that is a failure, never a pass.
+- `docs/formal-verification/lobby-start/run.sh [variant]` is the fast check: `quint run` random simulation (500000 samples, 12 steps; `LOBBY_SAMPLES`, `LOBBY_MAX_STEPS`), no JVM, no Apalache, about 10 to 20 s. A failure is real, a pass proves nothing. A hard 60 s limit (`LCCP_FAST_TIMEOUT`, or `LOBBY_TIMEOUT`) prints a message and exits 2: that is a failure, never a pass.
 - `docs/formal-verification/lobby-start/run.sh --full [variant]` runs `quint verify` (Apalache, every behaviour up to the step bound). Slow. Run it only when the user approved it, before merging to main or opening a PR.
 - Needs macOS arm64, node and npm. Installs into `~/.cache/lccp-quint` on first use.
 

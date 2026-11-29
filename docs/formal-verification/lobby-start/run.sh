@@ -3,13 +3,13 @@
 #   variant = real (default) | window-crash-after-claim | break-no-start-guard | break-no-start-guard-cancel | break-no-players-guard
 #             | break-claim-unguarded | break-ttl-from-created
 #   (no flag)  fast: `quint run` random simulation, no JVM, no Apalache; a pass is not a proof. Hard limit
-#              60 s wall time (LOBBY_TIMEOUT): on expiry it prints TIMEOUT and exits 124, never a pass.
+#              60 s timeout (LCCP_FAST_TIMEOUT, or LOBBY_TIMEOUT): on expiry it exits 2 with a message, never a silent pass.
 #   --full  `quint verify` (Apalache, exhaustive up to the step bound). Slow. Run --full only when the user
 #           approved it, before merging to main or opening a PR.
 # Installs into ~/.cache/lccp-quint on first use (same cache as ../mashup/run.sh): Quint $quint_ver from npm,
 # a pinned Temurin JRE 21 (sha256 checked), and Apalache, which `quint verify` fetches into $QUINT_HOME.
 # Needs node and npm on PATH. macOS arm64 only (the JRE pin).
-# Exit 0 = no invariant violated; 1 = invariant violated; 2 = usage, install or tool error.
+# Exit 0 = no invariant violated; 1 = invariant violated; 2 = usage, install, tool error or fast-run timeout.
 # Expected: `real` exits 0; every `break-*` variant and `window-crash-after-claim` exits 1.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -21,7 +21,7 @@ jre_url="https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21
 jre_sha="848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260"
 
 variant=real fast=1
-fast_timeout="${LOBBY_TIMEOUT:-60}"
+fast_timeout="${LCCP_FAST_TIMEOUT:-${LOBBY_TIMEOUT:-60}}"
 for a in "$@"; do
   case "$a" in --full) fast=0 ;; -*) echo "unknown flag: $a" >&2; exit 2 ;; *) variant="$a" ;; esac
 done
@@ -63,13 +63,16 @@ cd "$work"   # Apalache writes _apalache-out into the cwd, keep it out of the re
 model="$here/lobby_start.qnt"
 echo '{"checker": {"no-deadlock": true}}' > "$work/apalache.json"
 if [ "$fast" = 1 ]; then
-  # portable timeout (macOS has no GNU timeout): run in background, watchdog kills it on expiry
-  "$quint" run "$model" --main "$main" --invariants $inv --max-steps "$max_steps" --max-samples "$samples" &
-  pid=$!
-  ( sleep "$fast_timeout" && { : > "$work/timedout"; pkill -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; } ) & wd=$!   # && : a killed sleep must not fire the watchdog
-  rc=0; wait "$pid" || rc=$?
-  { pkill -P "$wd"; kill "$wd"; wait "$wd"; } 2>/dev/null || true
-  if [ -f "$work/timedout" ]; then echo "TIMEOUT: fast run exceeded ${fast_timeout}s, not a pass" >&2; exit 124; fi
+  # quint run exits 1 on a violation. macOS has no GNU timeout, so perl is the watchdog: it runs quint in its
+  # own process group and, on expiry (or INT/TERM), SIGKILLs that whole group by group id, never by name.
+  # It exits 124 on expiry and waits for quint, so no watchdog outlives the run.
+  rc=0
+  perl -e '$t = shift; $pid = fork // die; if (!$pid) { setpgrp(0, 0); exec @ARGV or exit 127 }
+    $SIG{ALRM} = sub { kill "KILL", -$pid; waitpid($pid, 0); exit 124 };
+    $SIG{INT} = $SIG{TERM} = sub { kill "KILL", -$pid; waitpid($pid, 0); exit 130 };
+    alarm $t; waitpid($pid, 0); alarm 0; kill "KILL", -$pid; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' \
+    "$fast_timeout" "$quint" run "$model" --main "$main" --invariants $inv --max-steps "$max_steps" --max-samples "$samples" || rc=$?
+  if [ "$rc" -eq 124 ]; then echo "run.sh: fast run exceeded ${fast_timeout} s timeout, FAILED (not a pass)" >&2; exit 2; fi
   exit "$rc"
 fi
 rc=0
