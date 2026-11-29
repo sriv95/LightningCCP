@@ -609,7 +609,10 @@ fn contest_lobby(view: &MashupView, players: &str) -> Result<EmbedData> {
     };
     let length = if bingo { hours_of(m) } else { format!("{} · {}", hours_of(m), penalty_of(m)) };
     let mut e = EmbedData::new(format!("{name} lobby · {players} ({})", rated_label(m)), Some(BLURPLE))
-        .description(format!("Host <@{}> · expires <t:{expires}:R>", m.host_id))
+        .description(match m.auto_start_at {
+            Some(at) => format!("Host <@{}> · expires <t:{expires}:R>\nAuto start: <t:{at}:t> (<t:{at}:R>)", m.host_id),
+            None => format!("Host <@{}> · expires <t:{expires}:R>", m.host_id),
+        })
         .field("Problems", m.count.to_string(), true)
         .field("Rating", rating_range(m), true)
         .field("Length", length, true);

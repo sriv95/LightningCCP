@@ -40,6 +40,8 @@ pub struct MashupRow {
     pub thread_id: Option<i64>,
     /// The newest thread message, which carries the board.
     pub log_board_id: Option<i64>,
+    /// Unix seconds at which the lobby starts by itself; `None` = no deadline pending (never set, claimed or closed).
+    pub auto_start_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +156,7 @@ fn mashup_row(r: &Row) -> rusqlite::Result<MashupRow> {
         win: r.get("win")?,
         thread_id: r.get("thread_id")?,
         log_board_id: r.get("log_board_id")?,
+        auto_start_at: r.get("auto_start_at")?,
     })
 }
 

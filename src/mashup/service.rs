@@ -75,6 +75,9 @@ impl Default for CreateMashup {
     }
 }
 
+/// The note of the view of a lobby that started by itself; the cog opens the solve log thread for it.
+pub const AUTO_STARTED_NOTE: &str = "The lobby started automatically.";
+
 /// Result of [`MashupService::auto_start`]. `Failed` carries the error the manual Start gives and the lobby
 /// view (still a lobby) with that error as its note.
 pub enum AutoStart {
@@ -448,7 +451,7 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
         }
         match result {
             Ok(mut view) => {
-                view.note = Some("The lobby started automatically.".into());
+                view.note = Some(AUTO_STARTED_NOTE.into());
                 Ok(AutoStart::Started(view))
             }
             Err(error) => {

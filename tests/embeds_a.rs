@@ -578,7 +578,7 @@ fn mr(f: impl FnOnce(&mut MashupRow)) -> MashupRow {
     let mut r = MashupRow {
         id: 1, guild_id: 1, channel_id: 1, message_id: None, host_id: 1, min_rating: 800, max_rating: 1500, count: 4, duration_seconds: 7200,
         penalty_minutes: 0, status: s("finished"), created_at: 1, started_at: Some(2), ends_at: Some(1750), teams: 0, max_players: 20, rated: 1,
-        team_size: 0, tags: s(""), exclude_tags: s(""), contest_id: None, mode: s("contest"), size: 0, win: s("line"), thread_id: None, log_board_id: None,
+        team_size: 0, tags: s(""), exclude_tags: s(""), contest_id: None, mode: s("contest"), size: 0, win: s("line"), thread_id: None, log_board_id: None, auto_start_at: None,
     };
     f(&mut r);
     r

@@ -23,7 +23,8 @@ use crate::errors::{BotError, Interaction, SendFailed, report_error};
 use crate::logic::base::{
     BINGO_MAX_SIZE, BINGO_MIN_SIZE, MASHUP_MAX_PROBLEMS, MASHUP_MAX_TEAM_SIZE, MASHUP_MAX_TEAMS, contest_suggestions, parse_digits, py_int, tag_suggestions,
 };
-use crate::mashup::service::{CreateMashup, MashupService, MashupView};
+use crate::mashup::service::MASHUP_MAX_START_IN;
+use crate::mashup::service::{AUTO_STARTED_NOTE, AutoStart, CreateMashup, MashupService, MashupView};
 use crate::matches::{CfApi, ProblemSource};
 use crate::services::Services;
 use crate::ui::embeds::b::{final_message, give_up_message, log_board_embed, log_message, mashup_embed, start_message};
@@ -193,11 +194,22 @@ pub async fn open<C: CfApi, P: ProblemSource, O: PostOutput>(
     out: &O,
     guild: i64,
     spec: CreateMashup,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<MashupView> {
     out.defer(false).await?;
     let spec = CreateMashup { guild_id: guild, channel_id: out.channel_id(), host_id: out.user_id(), ..spec };
     let view = svc.create(spec).await?;
-    post(svc, out, &view).await
+    post(svc, out, &view).await?;
+    Ok(view)
+}
+
+/// `open` of a slash command, then the exact-time timer when the lobby has a deadline.
+async fn open_and_schedule(ctx: Context<'_>, spec: CreateMashup) -> anyhow::Result<()> {
+    let s: &Arc<Services> = ctx.data();
+    let view = open(mashup_service(s), &SlashOut(ctx), guild(ctx)?, spec).await?;
+    if let Some(at) = view.mashup.auto_start_at {
+        spawn_auto_start(ctx.serenity_context(), s, view.mashup.id, at);
+    }
+    Ok(())
 }
 
 /// `/host contest`
@@ -493,10 +505,72 @@ pub async fn tick_round<C: CfApi, P: ProblemSource, T: Threads>(svc: &MashupServ
     };
     let next = Duration::from_secs(svc.interval.load(Ordering::SeqCst).max(0) as u64);
     for view in views {
-        edit_message(svc, threads, &view).await;
-        log_board(svc, threads, &view).await;
+        render_tick_view(svc, threads, &view).await;
     }
     Some(next)
+}
+
+/// Posts one view the tick or an auto start returned. A lobby that started by itself gets what the host's Start
+/// gives (solve log thread, start ping); a lobby that could not start (still a lobby, with a note) gets a channel
+/// message saying why, since no one pressed a button to see an error.
+pub async fn render_tick_view<C: CfApi, P: ProblemSource, T: Threads>(svc: &MashupService<C, P>, threads: &T, view: &MashupView) {
+    edit_message(svc, threads, view).await;
+    let m = &view.mashup;
+    let mut view = view.clone();
+    if m.status == "active" && view.note.as_deref() == Some(AUTO_STARTED_NOTE) {
+        if let Some(message) = m.message_id {
+            let kind = if m.mode != "contest" { "Bingo" } else if m.contest_id.is_some() { "Virtual contest" } else { "Contest" };
+            match threads.create_thread(m.channel_id, message, &format!("{kind} {} solve log", m.id)).await {
+                Ok(thread) => match svc.set_thread(m.id, thread).await {
+                    Ok(()) => match svc.view(m.id, None).await {
+                        Ok(v) => view = v,
+                        Err(e) => tracing::warn!("Could not reload mashup {}: {e:?}", m.id),
+                    },
+                    Err(e) => tracing::warn!("Could not save the thread of mashup {}: {e:?}", m.id),
+                },
+                Err(e) => tracing::warn!("Could not create the thread of mashup {}: {e:?}", m.id),
+            }
+        }
+        log_board(svc, threads, &view).await;
+        log_started(threads, &view).await;
+        return;
+    }
+    log_board(svc, threads, &view).await;
+    if m.status == "lobby"
+        && let Some(note) = view.note.as_deref().filter(|n| !n.is_empty())
+        && let Err(e) = threads.send(m.channel_id, &format!("<@{}> {note}", m.host_id), None, false).await
+    {
+        tracing::warn!("Could not post the auto start failure of mashup {}: {e:?}", m.id);
+    }
+}
+
+/// Runs the auto start of one lobby and posts the outcome (`Skipped`: nothing). Errors are logged.
+pub async fn auto_start_round<C: CfApi, P: ProblemSource, T: Threads>(svc: &MashupService<C, P>, threads: &T, mashup_id: i64) {
+    match svc.auto_start(mashup_id).await {
+        Ok(AutoStart::Started(view)) | Ok(AutoStart::Failed { view, .. }) => render_tick_view(svc, threads, &view).await,
+        Ok(AutoStart::Skipped) => {}
+        Err(e) => tracing::error!("Could not auto start mashup {mashup_id}: {e:#}"),
+    }
+}
+
+/// Sleeps until the deadline (unix seconds), then `auto_start_round`. One timer per lobby, from `/host` and from
+/// startup; the 60 s tick is the backstop and the claim in `auto_start` keeps either from firing twice.
+pub fn spawn_auto_start(ctx: &serenity::Context, services: &Arc<Services>, mashup_id: i64, at: i64) {
+    let (http, services_) = (ctx.http.clone(), services.clone());
+    let handle = tokio::spawn(async move {
+        let svc = mashup_service(&services_);
+        tokio::time::sleep(Duration::from_secs((at - svc.now()).max(0) as u64)).await;
+        auto_start_round(svc, http.as_ref(), mashup_id).await;
+    });
+    services.loops.lock().unwrap().push(handle);
+}
+
+/// Startup: a timer for every lobby whose deadline is still pending (a past one fires at once).
+pub async fn schedule_pending_auto_starts(ctx: &serenity::Context, services: &Arc<Services>) {
+    match services.mashups.store.pending_auto_starts().await {
+        Ok(pending) => pending.into_iter().for_each(|(id, at)| spawn_auto_start(ctx, services, id, at)),
+        Err(e) => tracing::error!("Could not list the pending auto starts: {e:#}"),
+    }
 }
 
 // ---- the Discord side ----------------------------------------------------------------------------------
@@ -838,8 +912,11 @@ pub async fn host_contest(
     #[autocomplete = "tags_autocomplete"]
     exclude_tags: Option<String>,
     #[description = "True (default) changes match ratings; False leaves them alone (unrated)"] rated: Option<bool>,
+    #[description = "Auto start after N minutes (default: the host presses Start)"]
+    #[min = 1]
+    #[max = 1440] // MASHUP_MAX_START_IN
+    start_in: Option<i64>,
 ) -> anyhow::Result<()> {
-    let s: &Arc<Services> = ctx.data();
     let spec = contest_spec(
         min_rating.unwrap_or(800),
         max_rating.unwrap_or(1500),
@@ -853,7 +930,7 @@ pub async fn host_contest(
         tags,
         exclude_tags,
     );
-    open(mashup_service(s), &SlashOut(ctx), guild(ctx)?, spec).await
+    open_and_schedule(ctx, CreateMashup { start_in, ..spec }).await
 }
 
 /// Open a lobby that replays a finished Codeforces contest
@@ -876,6 +953,10 @@ pub async fn host_virtual(
     #[max = 5] // MASHUP_MAX_TEAM_SIZE
     players: Option<i64>,
     #[description = "True (default) changes match ratings; False leaves them alone (unrated)"] rated: Option<bool>,
+    #[description = "Auto start after N minutes (default: the host presses Start)"]
+    #[min = 1]
+    #[max = 1440] // MASHUP_MAX_START_IN
+    start_in: Option<i64>,
 ) -> anyhow::Result<()> {
     let s: &Arc<Services> = ctx.data();
     let spec = virtual_spec(
@@ -886,7 +967,7 @@ pub async fn host_virtual(
         players.unwrap_or(1),
         rated.unwrap_or(true),
     )?;
-    open(mashup_service(s), &SlashOut(ctx), guild(ctx)?, spec).await
+    open_and_schedule(ctx, CreateMashup { start_in, ..spec }).await
 }
 
 /// Open a bingo lobby: teams race for the squares
@@ -931,8 +1012,11 @@ async fn host_bingo_raw(
     #[autocomplete = "tags_autocomplete"]
     exclude_tags: Option<String>,
     #[description = "True (default) changes match ratings; False leaves them alone (unrated)"] rated: Option<bool>,
+    #[description = "Auto start after N minutes (default: the host presses Start)"]
+    #[min = 1]
+    #[max = 1440] // MASHUP_MAX_START_IN
+    start_in: Option<i64>,
 ) -> anyhow::Result<()> {
-    let s: &Arc<Services> = ctx.data();
     let mode = if mode.as_deref() == Some("replace") { "replace" } else { "classic" };
     let win = if win.as_deref() == Some("continuous") { "continuous" } else { "line" };
     let spec = bingo_spec(
@@ -949,7 +1033,7 @@ async fn host_bingo_raw(
         tags,
         exclude_tags,
     );
-    open(mashup_service(s), &SlashOut(ctx), guild(ctx)?, spec).await
+    open_and_schedule(ctx, CreateMashup { start_in, ..spec }).await
 }
 
 /// `/host bingo`. poise turns every choice into an integer option; Python's `Literal["classic", "replace"]` and
@@ -967,5 +1051,6 @@ pub fn host_bingo() -> poise::Command<Arc<Services>, crate::bot::Error> {
 // The constants the literals above mirror, so a change in logic::base breaks the build here.
 const _: () = {
     assert!(MASHUP_MAX_PROBLEMS == 10 && MASHUP_MAX_TEAMS == 10 && MASHUP_MAX_TEAM_SIZE == 5);
+    assert!(MASHUP_MAX_START_IN == 1440);
     assert!(BINGO_MIN_SIZE == 3 && BINGO_MAX_SIZE == 7);
 };

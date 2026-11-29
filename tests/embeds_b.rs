@@ -56,6 +56,7 @@ fn row_of(m: &Value) -> MashupRow {
         win: st(&m["win"]),
         thread_id: oi(&m["thread_id"]),
         log_board_id: oi(&m["log_board_id"]),
+        auto_start_at: None,
     }
 }
 

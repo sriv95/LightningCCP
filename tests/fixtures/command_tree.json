@@ -126,7 +126,7 @@
   "nsfw": false,
   "options": [
    {
-    "description": "Problem rating (default: your match rating, floored to 100). A different rating than today's\u2026",
+    "description": "Problem rating (default: your match rating, floored to 100). A different rating than today's…",
     "max_value": 3500,
     "min_value": 800,
     "name": "rating",
@@ -793,6 +793,14 @@
       "name": "rated",
       "required": false,
       "type": 5
+     },
+     {
+      "description": "Auto start after N minutes (default: the host presses Start)",
+      "max_value": 1440,
+      "min_value": 1,
+      "name": "start_in",
+      "required": false,
+      "type": 4
      }
     ],
     "type": 1
@@ -837,6 +845,14 @@
       "name": "rated",
       "required": false,
       "type": 5
+     },
+     {
+      "description": "Auto start after N minutes (default: the host presses Start)",
+      "max_value": 1440,
+      "min_value": 1,
+      "name": "start_in",
+      "required": false,
+      "type": 4
      }
     ],
     "type": 1
@@ -952,6 +968,14 @@
       "name": "rated",
       "required": false,
       "type": 5
+     },
+     {
+      "description": "Auto start after N minutes (default: the host presses Start)",
+      "max_value": 1440,
+      "min_value": 1,
+      "name": "start_in",
+      "required": false,
+      "type": 4
      }
     ],
     "type": 1

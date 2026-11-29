@@ -255,6 +255,9 @@ fn start_loops(ctx: &serenity::Context, services: &Arc<Services>) {
         tokio::spawn(mashup_loop(ctx.clone(), services.clone())),
     ];
     services.loops.lock().unwrap().extend(handles);
+    let (ctx, services) = (ctx.clone(), services.clone());
+    let timers = tokio::spawn(async move { crate::cogs::mashup::schedule_pending_auto_starts(&ctx, &services).await });
+    drop(timers);
 }
 
 /// Python `tree.on_error`: the ephemeral reply for any command error.

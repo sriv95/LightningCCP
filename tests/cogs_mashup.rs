@@ -414,8 +414,8 @@ fn plain_bingo(mode: &str, size: i64) -> CreateMashup {
 
 // ---- tests/test_cogs.py: the host group and the button template --------------------------------------
 
-/// `MashupCog.host.to_dict(tree)` of the Python bot (option fields that matter).
-const PY_HOST: &str = r#"{"name":"host","description":"Host a timed multi-problem contest","dm":false,"options":[{"name":"contest","description":"Open a timed contest lobby with a live scoreboard","type":1,"options":[{"name":"min_rating","description":"Easiest problem rating (default 800)","type":4,"required":false,"min_value":800,"max_value":3500},{"name":"max_rating","description":"Hardest problem rating (default 1500)","type":4,"required":false,"min_value":800,"max_value":3500},{"name":"count","description":"Number of problems (default 5)","type":4,"required":false,"min_value":1,"max_value":10},{"name":"hour","description":"Hours the contest lasts (default 2)","type":4,"required":false,"min_value":0,"max_value":24},{"name":"minute","description":"Extra minutes (default 0)","type":4,"required":false,"min_value":0,"max_value":59},{"name":"penalty","description":"Minutes added per wrong attempt before a solve (default 0)","type":4,"required":false,"min_value":0,"max_value":120},{"name":"teams","description":"Number of teams (default 10)","type":4,"required":false,"min_value":2,"max_value":10},{"name":"players","description":"Players in each team, 1-5 (default 1: every player is a team of their own)","type":4,"required":false,"min_value":1,"max_value":5},{"name":"tags","description":"Comma-separated tags; the problem must have all of them","type":3,"required":false,"autocomplete":true},{"name":"exclude_tags","description":"Comma-separated tags to avoid","type":3,"required":false,"autocomplete":true},{"name":"rated","description":"True (default) changes match ratings; False leaves them alone (unrated)","type":5,"required":false}]},{"name":"virtual","description":"Open a lobby that replays a finished Codeforces contest","type":1,"options":[{"name":"contest_id","description":"Codeforces contest id to replay (it must have finished)","type":4,"required":true,"autocomplete":true},{"name":"penalty","description":"Minutes added per wrong attempt before a solve (default 0)","type":4,"required":false,"min_value":0,"max_value":120},{"name":"teams","description":"Number of teams (default 10)","type":4,"required":false,"min_value":2,"max_value":10},{"name":"players","description":"Players in each team, 1-5 (default 1: every player is a team of their own)","type":4,"required":false,"min_value":1,"max_value":5},{"name":"rated","description":"True (default) changes match ratings; False leaves them alone (unrated)","type":5,"required":false}]},{"name":"bingo","description":"Open a bingo lobby: teams race for the squares","type":1,"options":[{"name":"size","description":"Squares on each side of the board, 3-7 (default 5)","type":4,"required":false,"min_value":3,"max_value":7},{"name":"mode","description":"classic: a claimed square stays; replace: a claimed square gets a +100 problem to steal","type":3,"required":false,"choices":[{"name":"classic","value":"classic"},{"name":"replace","value":"replace"}]},{"name":"win","description":"line (default): the first full line wins; continuous: play to the end, rank by lines","type":3,"required":false,"choices":[{"name":"line","value":"line"},{"name":"continuous","value":"continuous"}]},{"name":"min_rating","description":"Easiest problem rating (default 800)","type":4,"required":false,"min_value":800,"max_value":3500},{"name":"max_rating","description":"Hardest problem rating (default 1500)","type":4,"required":false,"min_value":800,"max_value":3500},{"name":"hour","description":"Hours the contest lasts (default 2)","type":4,"required":false,"min_value":0,"max_value":24},{"name":"minute","description":"Extra minutes (default 0)","type":4,"required":false,"min_value":0,"max_value":59},{"name":"teams","description":"Number of teams (default 10)","type":4,"required":false,"min_value":2,"max_value":10},{"name":"players","description":"Players in each team, 1-5 (default 1: every player is a team of their own)","type":4,"required":false,"min_value":1,"max_value":5},{"name":"tags","description":"Comma-separated tags; the problem must have all of them","type":3,"required":false,"autocomplete":true},{"name":"exclude_tags","description":"Comma-separated tags to avoid","type":3,"required":false,"autocomplete":true},{"name":"rated","description":"True (default) changes match ratings; False leaves them alone (unrated)","type":5,"required":false}]}]}"#;
+/// `MashupCog.host.to_dict(tree)` of the Python bot (option fields that matter), plus the Rust-only `start_in` option.
+const PY_HOST: &str = r#"{"name":"host","description":"Host a timed multi-problem contest","dm":false,"options":[{"name":"contest","description":"Open a timed contest lobby with a live scoreboard","type":1,"options":[{"name":"min_rating","description":"Easiest problem rating (default 800)","type":4,"required":false,"min_value":800,"max_value":3500},{"name":"max_rating","description":"Hardest problem rating (default 1500)","type":4,"required":false,"min_value":800,"max_value":3500},{"name":"count","description":"Number of problems (default 5)","type":4,"required":false,"min_value":1,"max_value":10},{"name":"hour","description":"Hours the contest lasts (default 2)","type":4,"required":false,"min_value":0,"max_value":24},{"name":"minute","description":"Extra minutes (default 0)","type":4,"required":false,"min_value":0,"max_value":59},{"name":"penalty","description":"Minutes added per wrong attempt before a solve (default 0)","type":4,"required":false,"min_value":0,"max_value":120},{"name":"teams","description":"Number of teams (default 10)","type":4,"required":false,"min_value":2,"max_value":10},{"name":"players","description":"Players in each team, 1-5 (default 1: every player is a team of their own)","type":4,"required":false,"min_value":1,"max_value":5},{"name":"tags","description":"Comma-separated tags; the problem must have all of them","type":3,"required":false,"autocomplete":true},{"name":"exclude_tags","description":"Comma-separated tags to avoid","type":3,"required":false,"autocomplete":true},{"name":"rated","description":"True (default) changes match ratings; False leaves them alone (unrated)","type":5,"required":false},{"name":"start_in","description":"Auto start after N minutes (default: the host presses Start)","type":4,"required":false,"min_value":1,"max_value":1440}]},{"name":"virtual","description":"Open a lobby that replays a finished Codeforces contest","type":1,"options":[{"name":"contest_id","description":"Codeforces contest id to replay (it must have finished)","type":4,"required":true,"autocomplete":true},{"name":"penalty","description":"Minutes added per wrong attempt before a solve (default 0)","type":4,"required":false,"min_value":0,"max_value":120},{"name":"teams","description":"Number of teams (default 10)","type":4,"required":false,"min_value":2,"max_value":10},{"name":"players","description":"Players in each team, 1-5 (default 1: every player is a team of their own)","type":4,"required":false,"min_value":1,"max_value":5},{"name":"rated","description":"True (default) changes match ratings; False leaves them alone (unrated)","type":5,"required":false},{"name":"start_in","description":"Auto start after N minutes (default: the host presses Start)","type":4,"required":false,"min_value":1,"max_value":1440}]},{"name":"bingo","description":"Open a bingo lobby: teams race for the squares","type":1,"options":[{"name":"size","description":"Squares on each side of the board, 3-7 (default 5)","type":4,"required":false,"min_value":3,"max_value":7},{"name":"mode","description":"classic: a claimed square stays; replace: a claimed square gets a +100 problem to steal","type":3,"required":false,"choices":[{"name":"classic","value":"classic"},{"name":"replace","value":"replace"}]},{"name":"win","description":"line (default): the first full line wins; continuous: play to the end, rank by lines","type":3,"required":false,"choices":[{"name":"line","value":"line"},{"name":"continuous","value":"continuous"}]},{"name":"min_rating","description":"Easiest problem rating (default 800)","type":4,"required":false,"min_value":800,"max_value":3500},{"name":"max_rating","description":"Hardest problem rating (default 1500)","type":4,"required":false,"min_value":800,"max_value":3500},{"name":"hour","description":"Hours the contest lasts (default 2)","type":4,"required":false,"min_value":0,"max_value":24},{"name":"minute","description":"Extra minutes (default 0)","type":4,"required":false,"min_value":0,"max_value":59},{"name":"teams","description":"Number of teams (default 10)","type":4,"required":false,"min_value":2,"max_value":10},{"name":"players","description":"Players in each team, 1-5 (default 1: every player is a team of their own)","type":4,"required":false,"min_value":1,"max_value":5},{"name":"tags","description":"Comma-separated tags; the problem must have all of them","type":3,"required":false,"autocomplete":true},{"name":"exclude_tags","description":"Comma-separated tags to avoid","type":3,"required":false,"autocomplete":true},{"name":"rated","description":"True (default) changes match ratings; False leaves them alone (unrated)","type":5,"required":false},{"name":"start_in","description":"Auto start after N minutes (default: the host presses Start)","type":4,"required":false,"min_value":1,"max_value":1440}]}]}"#;
 
 fn norm(o: &Value) -> Value {
     let mut m = json!({"name": o["name"], "description": o["description"], "type": o["type"]});
@@ -786,7 +786,7 @@ fn a_full_size_bingo_embed_fits_discords_limit() {
         id: 1, guild_id: 1, channel_id: 5, message_id: Some(9), host_id: 1000, min_rating: 800, max_rating: 1500, count: 49, duration_seconds: 7200,
         penalty_minutes: 0, status: "active".into(), created_at: 0, started_at: Some(0), ends_at: Some(7200), teams: 10, max_players: 50, rated: 1, team_size: 5,
         tags: "implementation,math".into(), exclude_tags: "geometry".into(), contest_id: None, mode: "replace".into(), size: 7, win: "line".into(),
-        thread_id: None, log_board_id: None,
+        thread_id: None, log_board_id: None, auto_start_at: None,
     };
     let cells: Vec<MashupCell> = (0..49).map(|i| MashupCell { idx: i, key: format!("{}B2", 1000 + i), rating: 3500, cell: Some(i), since: 0 }).collect();
     let players: Vec<MashupPlayer> =
@@ -873,4 +873,83 @@ fn custom_id_takes_unicode_digits_like_python() {
     assert_eq!(parse_custom_id("mashup:join:٣٤").map(|(_, id)| id), Some(34));
     assert!(parse_custom_id("mashup:join:+4").is_none());
     assert!(parse_custom_id("mashup:join:").is_none());
+}
+
+// ---- /host ... start_in: the lobby deadline and the auto start ------------------------------------------
+
+fn lobby_embed(view: &MashupView) -> Value {
+    serde_json::to_value(CreateEmbed::from(mashup_embed(view, &HashMap::new()).unwrap())).unwrap()
+}
+
+#[tokio::test]
+async fn start_in_passes_through_is_checked_and_shows_in_the_lobby() {
+    let e = env().await;
+    // the three specs leave it unset; the command sets it
+    assert_eq!(contest_spec(800, 1500, 5, 2, 0, 0, 10, 1, true, None, None).start_in, None);
+    assert_eq!(bingo_spec(4, "classic", "line", 800, 1500, 1, 0, 10, 1, true, None, None).start_in, None);
+    let out = FakeOut::new();
+    let view = open(&e.svc, &out, GUILD, CreateMashup { start_in: Some(10), ..cm(1) }).await.unwrap();
+    assert_eq!(view.mashup.auto_start_at, Some(1000 + 600));
+    let ev = out.events();
+    let Ev::Post { embed, .. } = &ev[1] else { panic!("{ev:?}") };
+    assert_eq!(desc(embed), "Host <@1> · expires <t:8200:R>\nAuto start: <t:1600:t> (<t:1600:R>)");
+    // no deadline: the line is absent
+    let plain = e.lobby(cm(2)).await;
+    assert!(!desc(&lobby_embed(&plain)).contains("Auto start"));
+    // bounds are the service's: 0 and 1441 are refused, 1 and 1440 pass
+    for bad in [0, 1441, -5] {
+        let err = open(&e.svc, &FakeOut::new(), GUILD, CreateMashup { start_in: Some(bad), ..cm(3) }).await.unwrap_err();
+        assert_eq!(err.to_string(), "start_in must be from 1 to 1440 minutes.");
+    }
+    for (good, host) in [(1, 4), (1440, 5)] {
+        let v = e.lobby(CreateMashup { start_in: Some(good), ..cm(host) }).await;
+        assert_eq!(v.mashup.auto_start_at, Some(1000 + good * 60));
+    }
+}
+
+#[tokio::test]
+async fn auto_start_round_starts_the_lobby_like_the_start_button() {
+    let e = env().await;
+    let out = FakeOut::new();
+    let view = open(&e.svc, &out, GUILD, CreateMashup { start_in: Some(1), ..cm(1) }).await.unwrap();
+    let id = view.mashup.id;
+    e.set_time(1060);
+    let out = FakeOut::new();
+    auto_start_round(&e.svc, &out, id).await;
+    let ev = out.events();
+    let Ev::Edited { channel, message, embed, row } = &ev[0] else { panic!("{ev:?}") };
+    assert_eq!((*channel, *message), (6, 222));
+    assert!(title(embed).contains("live") && !embed.to_string().contains("Auto start"));
+    assert_eq!(buttons(row).len(), 2); // Check, Give Up
+    assert!(ev.iter().any(|x| matches!(x, Ev::Created { channel: 6, message: 222, .. })));
+    assert_eq!(e.store.get_mashup(id).await.unwrap().unwrap().thread_id, Some(777));
+    assert!(out.sent().iter().any(|(_, _, ping)| *ping)); // the start ping
+    // a second round (timer after the tick, say) does nothing
+    let again = FakeOut::new();
+    auto_start_round(&e.svc, &again, id).await;
+    assert!(again.events().is_empty());
+}
+
+#[tokio::test]
+async fn failed_auto_start_posts_why_and_drops_the_timestamps() {
+    let e = env().await;
+    // no problem is rated 3000, so the start is refused just as the Start button would be
+    let spec = CreateMashup { start_in: Some(1), min_rating: 3000, max_rating: 3000, ..cm(3) };
+    let id = open(&e.svc, &FakeOut::new(), GUILD, spec).await.unwrap().mashup.id;
+    let before = e.svc.view(id, None).await.unwrap();
+    assert!(desc(&lobby_embed(&before)).contains("Auto start: <t:1060:t>"));
+    e.set_time(1060);
+    let out = FakeOut::new();
+    auto_start_round(&e.svc, &out, id).await;
+    let ev = out.events();
+    assert!(matches!(&ev[0], Ev::Edited { .. }));
+    let Ev::Sent { thread, text, embed, ping } = ev.last().unwrap() else { panic!("{ev:?}") };
+    assert_eq!((*thread, embed.is_none(), *ping), (6, true, false)); // the channel, no mention ping
+    assert!(text.starts_with("<@1> The lobby could not start automatically: Not enough problems rated 3000-3000"), "{text}");
+    let after = e.svc.view(id, None).await.unwrap();
+    assert_eq!(after.mashup.status, "lobby");
+    assert!(!desc(&lobby_embed(&after)).contains("Auto start")); // not shown after a failed attempt
+    // the tick does not try again, and posts nothing new for it
+    e.set_time(1100);
+    assert!(e.svc.tick().await.unwrap().is_empty());
 }
