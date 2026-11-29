@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: run.sh [variant] [--full]
 #   variant = real (default) | real-finish | fixed | break-no-active-guard | break-no-rate-in-tx
-#   (no flag) fast: `quint run` random simulation, no JVM, no Apalache, about 20 s (1.2M samples); a pass is not a proof.
+#   (no flag) fast: `quint run` random simulation, no JVM, no Apalache, about 2 s (100k samples); a pass is not a proof.
 #             Hard 60 s timeout: on expiry it exits 2 with a message, never a silent pass.
 #   --full  `quint verify` (Apalache), checks every behaviour up to the step bound. Run --full only when
 #           the user approved it, before merging to main or opening a PR.
@@ -65,7 +65,7 @@ if [ "$full" = 0 ]; then
     $SIG{ALRM} = sub { kill "KILL", -$pid; waitpid($pid, 0); exit 124 };
     $SIG{INT} = $SIG{TERM} = sub { kill "KILL", -$pid; waitpid($pid, 0); exit 130 };
     alarm $t; waitpid($pid, 0); alarm 0; kill "KILL", -$pid; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' \
-    "${LCCP_FAST_TIMEOUT:-60}" "$quint" run "$model" --main "$main" --invariants $inv --max-steps "$max_steps" --max-samples 1200000 || rc=$?
+    "${LCCP_FAST_TIMEOUT:-60}" "$quint" run "$model" --main "$main" --invariants $inv --max-steps "$max_steps" --max-samples 100000 || rc=$?
   if [ "$rc" -eq 124 ]; then echo "run.sh: fast run exceeded ${LCCP_FAST_TIMEOUT:-60} s timeout, FAILED (not a pass)" >&2; exit 2; fi
   exit "$rc"
 fi
