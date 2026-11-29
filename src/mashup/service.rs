@@ -75,8 +75,20 @@ impl Default for CreateMashup {
     }
 }
 
-/// The note of the view of a lobby that started by itself; the cog opens the solve log thread for it.
-pub const AUTO_STARTED_NOTE: &str = "The lobby started automatically.";
+/// One contest change a tick or an auto start returns for posting. `AutoStarted` is a lobby that started by
+/// itself (the cog opens its solve log thread); `Update` is any other change, including a failed auto start.
+pub enum TickChange {
+    AutoStarted(MashupView),
+    Update(MashupView),
+}
+
+impl TickChange {
+    pub fn into_view(self) -> MashupView {
+        match self {
+            TickChange::AutoStarted(v) | TickChange::Update(v) => v,
+        }
+    }
+}
 
 /// Result of [`MashupService::auto_start`]. `Failed` carries the error the manual Start gives and the lobby
 /// view (still a lobby) with that error as its note.
@@ -451,13 +463,14 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
         }
         match result {
             Ok(mut view) => {
-                view.note = Some(AUTO_STARTED_NOTE.into());
+                view.note = Some("The lobby started automatically.".into());
                 Ok(AutoStart::Started(view))
             }
             Err(error) => {
                 if self.mashup(mashup_id).await?.status != "lobby" {
                     return Ok(AutoStart::Skipped); // closed by someone else meanwhile
                 }
+                tracing::warn!("Auto start of mashup {mashup_id} failed: {error:#}");
                 let view = self.view(mashup_id, Some(format!("The lobby could not start automatically: {error}"))).await?;
                 Ok(AutoStart::Failed { view, error })
             }

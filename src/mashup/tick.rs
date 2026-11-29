@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering::SeqCst;
 
 use anyhow::{Result, anyhow};
 
-use super::service::{AutoStart, MashupService, MashupView, view_in};
+use super::service::{AutoStart, MashupService, MashupView, TickChange, view_in};
 use crate::logic::base::{MASHUP_LOBBY_TTL_SECONDS, MASHUP_MAX_INTERVAL, MASHUP_MIN_INTERVAL, match_deltas};
 use crate::logic::mashup::team_solves;
 use crate::matches::{CfApi, ProblemSource};
@@ -21,13 +21,19 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
     /// contests whose message needs an update. Sets `interval`: the fewer players are waiting for a read, the
     /// sooner the next tick. A contest that fails to update is logged and skipped, as in Python.
     pub async fn tick(&self) -> Result<Vec<MashupView>> {
+        Ok(self.tick_changes().await?.into_iter().map(TickChange::into_view).collect())
+    }
+
+    /// [`Self::tick`], keeping which changes are lobbies that started by themselves.
+    pub async fn tick_changes(&self) -> Result<Vec<TickChange>> {
         let now = self.now();
         let mut views = Vec::new();
         let mut running: Vec<MashupRow> = Vec::new();
         // Due auto starts first, so a lobby past its deadline starts instead of expiring.
         for id in self.store.due_auto_starts(now).await? {
             match self.auto_start(id).await {
-                Ok(AutoStart::Started(v)) | Ok(AutoStart::Failed { view: v, .. }) => views.push(v),
+                Ok(AutoStart::Started(v)) => views.push(TickChange::AutoStarted(v)),
+                Ok(AutoStart::Failed { view: v, .. }) => views.push(TickChange::Update(v)),
                 Ok(AutoStart::Skipped) => {}
                 Err(e) => tracing::error!("Could not auto start mashup {id}: {e:#}"),
             }
@@ -40,7 +46,7 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
                     running.push(m);
                 } else if now - deadlines.get(&m.id).map_or(m.created_at, |d| m.created_at.max(*d)) >= MASHUP_LOBBY_TTL_SECONDS
                     && self.store.cancel_mashup(m.id).await? {
-                    views.push(self.view(m.id, Some("The lobby expired.".into())).await?);
+                    views.push(TickChange::Update(self.view(m.id, Some("The lobby expired.".into())).await?));
                 }
                 Ok(())
             }
@@ -85,7 +91,7 @@ impl<C: CfApi, P: ProblemSource> MashupService<C, P> {
                     self.read_at.lock().unwrap().retain(|k, _| k.0 != m.id);
                 }
                 if changed.get(&m.id).is_some_and(|n| *n != 0) || ended {
-                    views.push(self.view(m.id, None).await?);
+                    views.push(TickChange::Update(self.view(m.id, None).await?));
                 }
                 Ok(())
             }

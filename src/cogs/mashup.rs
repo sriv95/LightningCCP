@@ -24,7 +24,7 @@ use crate::logic::base::{
     BINGO_MAX_SIZE, BINGO_MIN_SIZE, MASHUP_MAX_PROBLEMS, MASHUP_MAX_TEAM_SIZE, MASHUP_MAX_TEAMS, contest_suggestions, parse_digits, py_int, tag_suggestions,
 };
 use crate::mashup::service::MASHUP_MAX_START_IN;
-use crate::mashup::service::{AUTO_STARTED_NOTE, AutoStart, CreateMashup, MashupService, MashupView};
+use crate::mashup::service::{AutoStart, CreateMashup, MashupService, MashupView, TickChange};
 use crate::matches::{CfApi, ProblemSource};
 use crate::services::Services;
 use crate::ui::embeds::b::{final_message, give_up_message, log_board_embed, log_message, mashup_embed, start_message};
@@ -496,7 +496,7 @@ pub async fn forfeit_contest<C: CfApi, P: ProblemSource, T: Threads>(
 /// The body of one `tick_loop` round: tick, then post each change. `Some(next interval)` after a successful tick;
 /// `None` when the tick failed (logged), so the interval stays as it was, like Python.
 pub async fn tick_round<C: CfApi, P: ProblemSource, T: Threads>(svc: &MashupService<C, P>, threads: &T) -> Option<Duration> {
-    let views = match svc.tick().await {
+    let views = match svc.tick_changes().await {
         Ok(views) => views,
         Err(e) => {
             tracing::error!("Mashup tick failed: {e:?}");
@@ -504,8 +504,8 @@ pub async fn tick_round<C: CfApi, P: ProblemSource, T: Threads>(svc: &MashupServ
         }
     };
     let next = Duration::from_secs(svc.interval.load(Ordering::SeqCst).max(0) as u64);
-    for view in views {
-        render_tick_view(svc, threads, &view).await;
+    for change in views {
+        render_tick_view(svc, threads, change).await;
     }
     Some(next)
 }
@@ -513,11 +513,12 @@ pub async fn tick_round<C: CfApi, P: ProblemSource, T: Threads>(svc: &MashupServ
 /// Posts one view the tick or an auto start returned. A lobby that started by itself gets what the host's Start
 /// gives (solve log thread, start ping); a lobby that could not start (still a lobby, with a note) gets a channel
 /// message saying why, since no one pressed a button to see an error.
-pub async fn render_tick_view<C: CfApi, P: ProblemSource, T: Threads>(svc: &MashupService<C, P>, threads: &T, view: &MashupView) {
-    edit_message(svc, threads, view).await;
-    let m = &view.mashup;
-    let mut view = view.clone();
-    if m.status == "active" && view.note.as_deref() == Some(AUTO_STARTED_NOTE) {
+pub async fn render_tick_view<C: CfApi, P: ProblemSource, T: Threads>(svc: &MashupService<C, P>, threads: &T, change: TickChange) {
+    let auto_started = matches!(change, TickChange::AutoStarted(_));
+    let mut view = change.into_view();
+    edit_message(svc, threads, &view).await;
+    let m = view.mashup.clone();
+    if m.status == "active" && auto_started {
         if let Some(message) = m.message_id {
             let kind = if m.mode != "contest" { "Bingo" } else if m.contest_id.is_some() { "Virtual contest" } else { "Contest" };
             match threads.create_thread(m.channel_id, message, &format!("{kind} {} solve log", m.id)).await {
@@ -547,7 +548,8 @@ pub async fn render_tick_view<C: CfApi, P: ProblemSource, T: Threads>(svc: &Mash
 /// Runs the auto start of one lobby and posts the outcome (`Skipped`: nothing). Errors are logged.
 pub async fn auto_start_round<C: CfApi, P: ProblemSource, T: Threads>(svc: &MashupService<C, P>, threads: &T, mashup_id: i64) {
     match svc.auto_start(mashup_id).await {
-        Ok(AutoStart::Started(view)) | Ok(AutoStart::Failed { view, .. }) => render_tick_view(svc, threads, &view).await,
+        Ok(AutoStart::Started(view)) => render_tick_view(svc, threads, TickChange::AutoStarted(view)).await,
+        Ok(AutoStart::Failed { view, .. }) => render_tick_view(svc, threads, TickChange::Update(view)).await,
         Ok(AutoStart::Skipped) => {}
         Err(e) => tracing::error!("Could not auto start mashup {mashup_id}: {e:#}"),
     }
