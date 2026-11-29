@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Usage: run.sh [variant] [--fast]
+# Usage: run.sh [variant] [--full]
 #   variant = real (default) | real-finish | fixed | break-no-active-guard | break-no-rate-in-tx
-#   --fast  use `quint run` (random simulation, no JVM) instead of `quint verify`; a pass is not a proof.
+#   (no flag) fast: `quint run` random simulation, no JVM, no Apalache, a few seconds; a pass is not a proof.
+#             Hard 60 s timeout: on expiry it exits 2 with a message, never a silent pass.
+#   --full  `quint verify` (Apalache), checks every behaviour up to the step bound. Run --full only when
+#           the user approved it, before merging to main or opening a PR.
 # Installs into ~/.cache/lccp-quint on first use (user-local, no sudo): Quint $quint_ver from npm,
 # a pinned Temurin JRE 21 (sha256 checked), and Apalache, which `quint verify` fetches itself into
 # $QUINT_HOME. Needs node and npm on PATH. macOS arm64 only (the JRE pin).
-# Exit 0 = no invariant violated; 1 = invariant violated; 2 = usage, install or tool error.
+# Exit 0 = no invariant violated; 1 = invariant violated; 2 = usage, install, tool error or fast-run timeout.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 quint_ver="0.34.0"
@@ -14,9 +17,9 @@ cache="$HOME/.cache/lccp-quint"
 jre_url="https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_aarch64_mac_hotspot_21.0.13.1_2.tar.gz"
 jre_sha="848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260"
 
-variant=real fast=0
+variant=real full=0
 for a in "$@"; do
-  case "$a" in --fast) fast=1 ;; -*) echo "unknown flag: $a" >&2; exit 2 ;; *) variant="$a" ;; esac
+  case "$a" in --full) full=1 ;; -*) echo "unknown flag: $a" >&2; exit 2 ;; *) variant="$a" ;; esac
 done
 case "$variant" in
   real)                  main=real;                  inv="FinishedBoardFrozen GaveUpNoMoreSolves" ;;
@@ -35,7 +38,7 @@ if [ "$(cat "$cache/quint.version" 2>/dev/null)" != "$quint_ver" ]; then
   npm install --silent --no-audit --no-fund --prefix "$cache" "@informalsystems/quint@$quint_ver" >&2
   echo "$quint_ver" > "$cache/quint.version"
 fi
-if [ "$fast" = 0 ]; then
+if [ "$full" = 1 ]; then
   if [ ! -d "$cache/jre" ]; then
     curl -fsSL "$jre_url" -o "$cache/jre.tar.gz"
     echo "$jre_sha  $cache/jre.tar.gz" | shasum -a 256 -c - >/dev/null \
@@ -53,10 +56,13 @@ cd "$work"   # Apalache writes _apalache-out into the cwd, keep it out of the re
 model="$here/mashup_solves.qnt"
 # The model stops when every action is done; that is not a deadlock bug, so switch the check off.
 echo '{"checker": {"no-deadlock": true}}' > "$work/apalache.json"
-if [ "$fast" = 1 ]; then
-  # quint run exits 1 on a violation. --max-samples 2000 keeps it near 2 s.
-  "$quint" run "$model" --main "$main" --invariants $inv --max-steps "$max_steps" --max-samples 2000
-  exit $?
+if [ "$full" = 0 ]; then
+  # quint run exits 1 on a violation. perl alarm is the portable timeout (macOS has no GNU timeout):
+  # exec keeps the alarm, SIGALRM kills quint, the shell sees 142.
+  rc=0
+  perl -e 'alarm 60; exec @ARGV' "$quint" run "$model" --main "$main" --invariants $inv --max-steps "$max_steps" --max-samples 1000 || rc=$?
+  if [ "$rc" -eq 142 ]; then echo "run.sh: fast run exceeded 60 s timeout, FAILED (not a pass)" >&2; exit 2; fi
+  exit "$rc"
 fi
 rc=0
 "$quint" verify "$model" --apalache-config "$work/apalache.json" --main "$main" --invariants $inv --max-steps "$max_steps" \

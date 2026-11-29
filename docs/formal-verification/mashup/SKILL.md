@@ -9,9 +9,9 @@ description: Model-checks mashup contest solve recording against finish and give
 **Promise 2.** A player who gave up gets no further solves.
 **Harm.** A solve written after finish or give-up changes the final board and standings, while rating changes are already stored and never recomputed.
 
-## Run (about 5 s per failing variant, about 40 s for `fixed`)
+## Run (fast default a few seconds; `--full` about 5 s per failing variant, about 40 s for `fixed`)
 
-`docs/formal-verification/mashup/run.sh [variant] [--fast]` (macOS arm64, needs node and npm). First run installs, user-local and without sudo, into `~/.cache/lccp-quint`: Quint 0.34.0 from npm, a pinned Temurin JRE 21 (sha256 checked), and Apalache, which `quint verify` downloads into `~/.cache/lccp-quint/home` (about 390 MB in all). `--fast` uses `quint run` (random simulation, no JVM, about 1 s): a failure is real, a pass proves nothing. Without it, `quint verify` (Apalache) checks every behaviour up to 12 steps. Exit 0 = no violation, 1 = invariant violated, 2 = usage or install error. A failing run ends with `trace actions: ...`.
+`docs/formal-verification/mashup/run.sh [variant] [--full]` (macOS arm64, needs node and npm). First run installs, user-local and without sudo, into `~/.cache/lccp-quint`: Quint 0.34.0 from npm, a pinned Temurin JRE 21 (sha256 checked), and Apalache, which `quint verify` downloads into `~/.cache/lccp-quint/home` (about 390 MB in all). No flag = fast: `quint run` (random simulation, no JVM, a few seconds, hard 60 s timeout that exits 2): a failure is real, a pass proves nothing. `--full` runs `quint verify` (Apalache), which checks every behaviour up to 12 steps; run it only when the user approved it, before merging to main or opening a PR. Exit 0 = no violation, 1 = invariant violated, 2 = usage, install or timeout error. A failing run ends with `trace actions: ...`.
 
 | variant | guards in model | expected | trace actions |
 |---|---|---|---|
